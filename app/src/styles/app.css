@@ -947,7 +947,7 @@
      число над горизонтальной линией / слева от вертикальной, общий размер жирным.
      diagram-core по высоте равен самой схеме (aspect-ratio у #elemShape), поэтому вертикальные линии
      идут ровно по высоте окна, а не по всей высоте экрана. */
-  .diagram-core{ flex:1; min-width:0; display:flex; align-items:stretch; }
+  .diagram-core{ flex:1; min-width:0; display:flex; align-items:stretch; justify-content:center; }   /* суженная схема высокого окна — по центру */
   .dm-ext{ position:absolute; background:transparent; pointer-events:none; }
   .dm-ext-x{ width:1.5px; top:-25px; bottom:-6px; margin-left:-0.75px; }
   .dm-ext-y{ height:1.5px; right:-25px; width:31px; margin-top:-0.75px; }

@@ -11,6 +11,7 @@ import {
 import { INVALID_ELEMENT_MSG, beginChange, finishChange, resetHistory, restoreSnapshot, snapshotElement } from '../model/history.ts';
 import { type DimSeg, decodeNodeRefs, encodeNodeRefs, globalChain, setElementSize, setNodeSizeSynced } from '../model/dims.ts';
 import { buildSillSvg, buildSvg } from '../render/svg.ts';
+import { fitShapeWidth } from '../render/shapeFit.ts';
 import { currentElement, getCurrentProject, saveProjects } from '../storage.ts';
 import { renderCanvas } from './projects.ts';
 import { TOOLS } from './tools.ts';
@@ -118,6 +119,17 @@ function clearExtraRulers(): void {
   $('elemColDims').innerHTML = '';
   $('elemHeightDimsRight').innerHTML = '';
 }
+// схема на всю ширину; если вместе с размерами не влезает по высоте (узкое высокое окно) — сужаем её
+function fitShapeToScreen(W: number, H: number): void {
+  const shape = $('elemShape');
+  const body = document.querySelector<HTMLElement>('.elem-view-body');
+  shape.style.maxWidth = '';
+  if(!body) return;
+  const over = body.scrollHeight - body.clientHeight;
+  if(over <= 0) return;
+  const r = shape.getBoundingClientRect();
+  shape.style.maxWidth = Math.floor(fitShapeWidth(r.width, r.height - over, W, H)) + 'px';
+}
 // нижняя линейка ширины — строго по границам рамки (левая граница и ширина берутся со схемы)
 function syncWidthRuler(): void {
   const shape = $('elemShape');
@@ -161,6 +173,7 @@ function renderSillView(e: WinElement): void {
   clearExtraRulers();
   $('elemToolbar').innerHTML = '';
   updateHistoryButtons(e);
+  fitShapeToScreen(W, H);
   syncWidthRuler();
 }
 
@@ -183,14 +196,19 @@ export function renderElementView(): void {
   shape.innerHTML = buildSvg(W, H, out);
   // выступ подоконника за раму в px — от него отсчитываются выносные линии
   const body = document.querySelector<HTMLElement>('.elem-view-body')!;
-  const k = shape.getBoundingClientRect().width / (W || 1), swv = Math.max(W, H) / 330;
-  body.style.setProperty('--sill-x', (out.hasSill ? out.frameT * 0.8 * k : 0).toFixed(1) + 'px');
-  body.style.setProperty('--sill-y', (out.hasSill ? (out.frameT * 0.9 + swv * 0.6) * k : 0).toFixed(1) + 'px');
+  const setSillGaps = () => {
+    const k = shape.getBoundingClientRect().width / (W || 1), swv = Math.max(W, H) / 330;
+    body.style.setProperty('--sill-x', (out.hasSill ? out.frameT * 0.8 * k : 0).toFixed(1) + 'px');
+    body.style.setProperty('--sill-y', (out.hasSill ? (out.frameT * 0.9 + swv * 0.6) * k : 0).toFixed(1) + 'px');
+  };
+  setSillGaps();
 
   renderDimBars(e, W, H);
   clearExtraRulers();
   renderToolbar(e);
   updateHistoryButtons(e);
+  fitShapeToScreen(W, H);
+  setSillGaps();               // схема могла сузиться — выступ подоконника в px тоже меньше
   syncWidthRuler();
 }
 
