@@ -1139,7 +1139,7 @@
   .est-unit{ color:var(--ink-soft); font-size:var(--fs-xs); }
   .est-elements{ margin-top:18px; }
   .est-elements > summary{ cursor:pointer; font-size:var(--fs-sm); font-weight:600; color:var(--header); padding:6px 2px; margin-bottom:8px; }
-  /* форма цен — как экран «Ценовое урегулирование» */
+  /* форма цен — как экран «Цены» */
   .price-group{ margin-bottom:24px; }
   .price-title{
     color:var(--header); font-size:var(--fs-md); font-weight:500;

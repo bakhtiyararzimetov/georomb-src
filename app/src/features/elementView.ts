@@ -12,6 +12,7 @@ import { INVALID_ELEMENT_MSG, beginChange, finishChange, resetHistory, restoreSn
 import { type DimSeg, decodeNodeRefs, encodeNodeRefs, globalChain, setElementSize, setNodeSizeSynced } from '../model/dims.ts';
 import { buildSillSvg, buildSvg } from '../render/svg.ts';
 import { fitShapeWidth } from '../render/shapeFit.ts';
+import { sizeLimitError } from '../model/sizeLimit.ts';
 import { currentElement, getCurrentProject, saveProjects } from '../storage.ts';
 import { renderCanvas } from './projects.ts';
 import { TOOLS } from './tools.ts';
@@ -491,6 +492,9 @@ export function saveDimension(): void {
   if(val){
     const num = (Number(val.replace(',', '.')) === 0) ? 0 : parseSize(val);   // parseSize() ноль не принимает
     if(isNaN(num)){ showToast(INVALID_ELEMENT_MSG); closeDimSheet(); return; }
+    // общий размер рамы: та же защита от лишней цифры, что и в форме элемента
+    const tooBig = typeof editing === 'string' ? sizeLimitError(editing === 'width' ? num : 0, editing === 'height' ? num : 0) : null;
+    if(tooBig){ showToast(tooBig, 4000); closeDimSheet(); return; }
     const tok = beginChange(e);
     const ok = (typeof editing === 'object')
       ? setNodeSizeSynced(e, editing.nodes, num - (editing.off || 0))

@@ -7,6 +7,7 @@ import { findColor } from '../data/colors.ts';
 import { GLASS_NEW_DEFAULT, elementGlassName, findGlass } from '../data/glass.ts';
 import { ensureRoot, renumberTree } from '../model/tree.ts';
 import { parseMm } from '../model/layout.ts';
+import { MAX_SIZE_MM, sizeLimitError } from '../model/sizeLimit.ts';
 import { INVALID_ELEMENT_MSG, beginChange, finishChange, isElementValid, restoreSnapshot } from '../model/history.ts';
 import { setElementSize } from '../model/dims.ts';
 import { calcElement, fmtMoney, fmtNum, fmtSummaryMoney } from '../model/pricing.ts';
@@ -71,6 +72,7 @@ function readSill(prefix: 'elem' | 'editElem', radioName: string, width: number)
   const sillOverhang = needSill ? (ovRaw === '' ? 20 : parseSize(ovRaw)) : 0;
   const sillLenMm = needSill ? (lenRaw === '' ? (width + 2 * sillOverhang) : parseSize(lenRaw)) : 0;
   if(needSill && (isNaN(sillOverhang) || isNaN(sillLenMm))){ showToast('Недопустимая длина подоконника'); return null; }
+  if(needSill && sillLenMm > MAX_SIZE_MM){ showToast(`Длина подоконника ${sillLenMm} мм — больше ${MAX_SIZE_MM.toLocaleString('ru-RU')} мм. Размеры вводятся в миллиметрах, проверьте.`, 4000); return null; }
   return { needSill, sillWidth, sillLen: sillLenMm / 1000 };
 }
 
@@ -82,6 +84,8 @@ export function addElementItem(): void {
   const pick = (id: string, def: number) => raw(id) === '' ? def : parseSize(raw(id));
   const width = pick('elemWidth', DEFAULT_W), height = pick('elemHeight', DEFAULT_H), qty = pick('elemQty', DEFAULT_QTY);
   if(isNaN(width) || isNaN(height) || isNaN(qty)){ showToast('Недопустимый размер'); return; }
+  const tooBig = sizeLimitError(width, height);
+  if(tooBig){ showToast(tooBig, 4000); return; }
   const colorCode = $select('elemColor').value || null;
   const glassCode = findGlass($select('elemGlass').value).code;
   const sill = readSill('elem', 'elemSill', width);
@@ -202,6 +206,8 @@ export function saveEditElement(): void {
   const height = parseSize(raw('editElemHeight'));
   const qty = parseSize(raw('editElemQty'));
   if(isNaN(width) || isNaN(height) || isNaN(qty)){ showToast('Недопустимый размер'); return; }
+  const tooBig = sizeLimitError(width, height);
+  if(tooBig){ showToast(tooBig, 4000); return; }
   const sill = readSill('editElem', 'editElemSill', width);
   if(!sill) return;
   const colorSel = $select('editElemColor');

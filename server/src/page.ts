@@ -3,12 +3,11 @@
 // В приложении то же рисуется на canvas; здесь — SVG, который pdf.ts растеризует через resvg.
 import type { Layout, Project, WinElement } from '../../app/src/types.ts';
 import { colorsForProject, elementColorHex, findColor } from '../../app/src/data/colors.ts';
-import { elementGlassName } from '../../app/src/data/glass.ts';
 import { profileFor } from '../../app/src/data/profiles.ts';
 import { computeLayout, parseMm } from '../../app/src/model/layout.ts';
 import { globalChain, type DimSeg } from '../../app/src/model/dims.ts';
 import { elementGeometry, fmtNum } from '../../app/src/model/pricing.ts';
-import { drawingSvg, leafDesc } from '../../app/src/render/drawingSvg.ts';
+import { drawingSvg, leafDesc, pdfGlassLabel } from '../../app/src/render/drawingSvg.ts';
 import { pdfT } from '../../app/src/features/pdfI18n.ts';
 
 export const PAGE_W = 1240, PAGE_H = 1754;
@@ -132,7 +131,7 @@ export function elementPageSvg(project: Project, idx: number): string {
   if(!isSill){
     const profile = findColor(project, e.color) || colorsForProject(project)[0];   // без цвета — белый, как на чертеже
     // у стекла в таблице — без серии («Тёмно-серый», а не «Тёмно-серый (Planibel Dark Grey)»): иначе не влезает
-    rows.push([pdfT('area'), fmtNum(W * H / 1e6 * qty, 2) + ' м²'], [pdfT('glassColor'), elementGlassName(e).replace(/\s*\(.*\)$/, '')],
+    rows.push([pdfT('area'), fmtNum(W * H / 1e6 * qty, 2) + ' м²'], [pdfT('glassColor'), pdfGlassLabel(e)],
               [pdfT('profileColor'), profile ? profile.name : '']);
   }
   if(e.type === 'sill' || e.sill){

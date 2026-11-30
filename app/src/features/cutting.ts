@@ -370,6 +370,12 @@ function cutSummary(results: CutGroupResult[]) {
 }
 const barsText = (bars: Record<number, number>) =>
   Object.keys(bars).map(Number).sort((a, b) => a - b).map(l => `${l} мм × ${bars[l]}`).join(', ') || '—';
+// подпись длины, которая не влезает в свой кусок, убираем: иначе она обрезается с двух сторон и сливается
+// с соседней («316316»). Длина остаётся в подсказке (title) и в PDF раскроя.
+interface CutLabelEl { textContent: string | null; clientWidth: number; scrollWidth: number; }
+export function hideOverflowingCutLabels(root: { querySelectorAll(sel: string): ArrayLike<CutLabelEl> }): void {
+  Array.from(root.querySelectorAll('.cut-piece')).forEach(el => { if(el.scrollWidth > el.clientWidth) el.textContent = ''; });
+}
 function cutBarHtml(p: CutPlan, colors: Map<number, string>): string {
   const pieces = p.cuts.map(len => `<div class="cut-piece" style="flex:${len} 0 0;background:${colors.get(len)}" title="${len} мм">${len}</div>`).join('');
   const left = p.left > 0
@@ -519,6 +525,7 @@ export function renderCuttingScreen(): void {
     }).join('');
   }
   body.innerHTML = settingsHtml + selectHtml + groupsHtml + resultsHtml;
+  hideOverflowingCutLabels(body);
 }
 
 // ---------- PDF раскроя ----------

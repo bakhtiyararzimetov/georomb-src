@@ -42,7 +42,7 @@ test('итог сметы = сумма строк + налог; количест
   assert.equal(r.subtotal, sum);
   assert.equal(r.tax, Math.round(sum * 0.12));
   assert.equal(r.grand, r.subtotal + r.tax);
-  const acc = r.lines.find(l => l.name === 'Поворот')!;
+  const acc = r.lines.find(l => l.name === 'Поворотная')!;
   assert.equal(acc.qty, 3);
   assert.equal(acc.sum, 9000);
   assert.equal(r.totals.qty, 4);

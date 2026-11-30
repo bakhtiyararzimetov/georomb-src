@@ -19,6 +19,8 @@ export const GLASS_NEW_DEFAULT = 'azur';   // стекло по умолчани
 export function findGlass(code: string | null | undefined): GlassType {
   return GLASS_TYPES.find(g => g.code === code) || GLASS_TYPES.find(g => g.code === GLASS_DEFAULT)!;
 }
+/** Название стекла без серии в скобках: «Голубой», а не «Голубой (Planibel Azur)». */
+export const glassShortName = (code: string | null | undefined): string => findGlass(code).name.replace(/\s*\(.*$/, '');
 export function elementGlassName(e: WinElement | null | undefined): string { return findGlass(e && e.glass).name; }
 // прозрачность заливки: чем ниже светопропускание, тем гуще цвет (для матового — молочная плотность)
 export function glassAlpha(g: GlassType): number { return g.matte ? 0.8 : Math.min(0.96, Math.max(0.05, 1 - g.lt / 100)); }

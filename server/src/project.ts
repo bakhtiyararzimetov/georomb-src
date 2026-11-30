@@ -6,9 +6,11 @@ import { isElementValid } from '../../app/src/model/history.ts';
 import { renumberTree } from '../../app/src/model/tree.ts';
 import { colorsForProject, findColor } from '../../app/src/data/colors.ts';
 import { GLASS_TYPES } from '../../app/src/data/glass.ts';
+import { MAX_SIZE_MM } from '../../app/src/model/sizeLimit.ts';
 
 export const MAX_ELEMENTS = 50, MAX_NODES = 500, MAX_DEPTH = 20;
-export const MIN_SIZE = 100, MAX_SIZE = 10000, MIN_SILL_SIZE = 10;
+// предел размера — общий с приложением (опечатка «лишняя цифра» не должна проходить ни там, ни тут)
+export const MIN_SIZE = 100, MAX_SIZE = MAX_SIZE_MM, MIN_SILL_SIZE = 10;
 const MAX_TEXT = 200;
 
 const ELEMENT_TYPES: readonly ElementType[] = ['casement', 'sliding', 'sill'];

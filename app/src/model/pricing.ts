@@ -4,7 +4,7 @@ import { notifyDataChanged } from '../storage.ts';
 import type { Mat, PriceSettings, Project, Rect, SubLayout, TreeNode, WasteMode, WinElement } from '../types.ts';
 import { findColor, projectMat } from '../data/colors.ts';
 import { NET_OVERLAP, REINF_MULLION_OFFSET, profileFor, sashInset, sashOverhang, sashProfile } from '../data/profiles.ts';
-import { GLASS_TYPES, findGlass } from '../data/glass.ts';
+import { GLASS_TYPES, findGlass, glassShortName } from '../data/glass.ts';
 import { computeLayout, insetRect, layoutNode, parseMm } from './layout.ts';
 import { cutOptimize } from './cutOptimizer.ts';
 
@@ -49,9 +49,9 @@ export const PROFILE_PARTS: [ProfileKey, string][] = [
   ['slidSash',  'Раздвижная лента']
 ];
 export const ACC_PARTS: [AccKey, string][] = [
-  ['Turn',     'Поворот'],
-  ['TiltTurn', 'Наклон и поворот'],
-  ['Tilt',     'Наклон'],
+  ['Turn',     'Поворотная'],
+  ['TiltTurn', 'Поворотно-откидная'],
+  ['Tilt',     'Откидная'],
   ['Door',     'Дверь'],
   ['Sliding',  'Раздвижной']
 ];
@@ -291,7 +291,7 @@ export function elementGeometry(e: WinElement, mat: Mat): Geometry {
 }
 
 /** Короткое имя стекла для сметы: «Бронзовый (Planibel Bronze)» → «Бронзовый». */
-export const glassShortName = (code: string): string => findGlass(code).name.replace(/\s*\(.*$/, '');
+export { glassShortName };
 export type ColorClass = 'white' | 'colored' | 'laminated';
 /** Белый или без цвета — без доплаты; плёнка под дерево — ламинация; остальное — цветной профиль. */
 export function colorClass(e: WinElement, project: Project | null | undefined): ColorClass {

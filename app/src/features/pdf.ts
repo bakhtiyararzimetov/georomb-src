@@ -3,13 +3,12 @@
 import type { Layout, Project, WinElement } from '../types.ts';
 import { showToast } from '../ui/dom.ts';
 import { elementColorHex } from '../data/colors.ts';
-import { elementGlassName } from '../data/glass.ts';
 import { profileFor } from '../data/profiles.ts';
 import { computeLayout } from '../model/layout.ts';
 import { globalChain, type DimSeg } from '../model/dims.ts';
 import { calcProject, fmtMoney, fmtNum, type ProjectCost } from '../model/pricing.ts';
 import { S } from '../state.ts';
-import { drawingSvg, leafDesc } from '../render/drawingSvg.ts';
+import { drawingSvg, leafDesc, pdfGlassLabel } from '../render/drawingSvg.ts';
 import { deliverFile, safeFileName } from '../platform/share.ts';
 import { getCurrentProject } from '../storage.ts';
 import { openPdfOptions, pdfLineName, pdfOpts, pdfT } from './pdfI18n.ts';
@@ -222,7 +221,7 @@ async function pdfDrawElement(pg: PdfPage, project: Project, res: ProjectCost, i
     [pdfT('construction'), e.type === 'sill' ? pdfT('typeSill') : (e.type === 'sliding') ? pdfT('slidingShort') : pdfT('casementShort')]
   );
   const isSill = e.type === 'sill';                    // у отдельного подоконника нет площади окна, стекла и створок
-  if(!isSill) rows.push([pdfT('area'), fmtNum(c.g.area, 2) + ' м²'], [pdfT('glassColor'), elementGlassName(e)]);
+  if(!isSill) rows.push([pdfT('area'), fmtNum(c.g.area, 2) + ' м²'], [pdfT('glassColor'), pdfGlassLabel(e)]);
   if(e.type === 'sill' || e.sill) rows.push([pdfT('sill'), fmtNum((c.g.sillLen || 0) * c.qty, 2) + ' ' + pdfT('m') + ' × ' + (c.g.sillWidth || 20) + ' ' + pdfT('cm')]);
   if(c.g.nets.length) rows.push([pdfT('net'), c.g.nets.length + ' ' + pdfT('pcs')]);
   if(pdfOpts().prices) rows.push([pdfT('price'), fmtMoney(c.roundedTotal || 0)]);

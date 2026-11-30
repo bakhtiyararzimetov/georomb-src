@@ -32,7 +32,7 @@ const bad: [string, unknown, RegExp][] = [
   ['51 элемент', { elements: Array.from({ length: 51 }, () => ({ width: 1000, height: 1000 })) }, /50/],
   ['ширина меньше 100', withElement({ width: 50 }), /элемент 1.*ширина/i],
   ['ширина не число', withElement({ width: 'abc' }), /ширина/i],
-  ['высота больше 10000', withElement({ height: 20000 }), /высота/i],
+  ['высота больше 20000', withElement({ height: 20001 }), /высота/i],
   ['неизвестный тип элемента', withElement({ type: 'roof' }), /type/],
   ['неизвестный тип открывания', withElement({ root: { kind: 'leaf', opening: { type: 'Fly', hinge: 'left' } } }), /opening/],
   ['ветка без children', withElement({ root: { kind: 'branch', dir: 'v' } }), /children/],
@@ -69,4 +69,10 @@ test('подоконник у окна без длины — ширина окн
   assert.deepEqual([e.sill, e.sillLen, e.sillWidth], [true, 1.54, 20]);
   const own = parseProject({ elements: [{ width: 1500, height: 1200, sill: true, sillLen: 1.7, sillWidth: 30 }] }).elements[0];
   assert.deepEqual([own.sillLen, own.sillWidth], [1.7, 30]);
+});
+
+test('предел размера в API тот же, что в приложении: 20000 мм допустимо', async () => {
+  const { MAX_SIZE } = await import('../src/project.ts');
+  const { MAX_SIZE_MM } = await import('../../app/src/model/sizeLimit.ts');
+  assert.equal(MAX_SIZE, MAX_SIZE_MM);
 });

@@ -1,4 +1,4 @@
-// Экраны «Расчёт стоимости» (смета проекта) и «Ценовое урегулирование» (настройка цен).
+// Экраны «Расчёт стоимости» (смета проекта) и «Цены» (настройка цен).
 import { S } from '../state.ts';
 import type { Mat, PriceSettings } from '../types.ts';
 import { $, escapeAttr, escapeHtml } from '../ui/dom.ts';
@@ -218,7 +218,7 @@ export function setEstimateAdvance(v: string): void {
   refreshTotals();
 }
 
-// --- «Ценовое урегулирование» ---
+// --- «Цены» ---
 export function openPriceSetting(): void {
   renderPriceSetting(S.prices);
   $('priceSettingScreen').classList.add('open');

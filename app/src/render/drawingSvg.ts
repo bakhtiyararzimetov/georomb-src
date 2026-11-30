@@ -1,7 +1,8 @@
 // Чертёж элемента для PDF — без DOM, поэтому им пользуются и приложение (features/pdf.ts), и сервер API (server/).
-import type { Layout, TreeNode } from '../types.ts';
+import type { Layout, TreeNode, WinElement } from '../types.ts';
 import { CONTOUR_COLOR, PROFILE_STROKE, buildSillSvg, buildSvg } from './svg.ts';
 import { pdfT } from '../features/pdfI18n.ts';
+import { glassShortName } from '../data/glass.ts';
 
 // Подоконник выступает за viewBox; <img> обрезает по нему — расширяем viewBox и картинку на те же отступы.
 // padX нужен, чтобы сместить картинку при drawImage.
@@ -23,6 +24,9 @@ export function drawingSvg(out: Layout, pxW: number, pxH: number, lineW: number)
     .replace('width="100%" height="100%"', `width="${w}" height="${h}"`);
   return { svg, w, h, padX };
 }
+
+// стекло в таблице PDF — без серии: «Голубой», а не «Голубой (Planibel Azur)», иначе не влезает и обрезается
+export function pdfGlassLabel(e: WinElement | null | undefined): string { return glassShortName(e && e.glass); }
 
 // подпись створки: «поворотная, петли слева», «глухое стекло»…
 export function leafDesc(node: TreeNode): string {
