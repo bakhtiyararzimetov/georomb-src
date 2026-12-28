@@ -6,10 +6,9 @@ import { findGlass, glassSwatchCss } from '../data/glass.ts';
 import { projectMat } from '../data/colors.ts';
 import { elementGeometry, fmtNum, pieceCount } from '../model/pricing.ts';
 import { type SheetPiece, type SheetResult, sheetCut } from '../model/sheetCut.ts';
-import { deliverFile } from '../platform/share.ts';
 import { getCurrentProject } from '../storage.ts';
 import { PDF_GREY, PDF_INK, PDF_LINE, PDF_M, PDF_PH, PDF_PW, type JpegPage, type PdfPage,
-         pdfCanvasJpeg, pdfFromJpegs, pdfNewPage, pdfState, pdfText, safeFileName } from './pdf.ts';
+         openPdfPreview, pdfCanvasJpeg, pdfNewPage, pdfState, pdfText, safeFileName } from './pdf.ts';
 import { openPdfOptions, pdfT } from './pdfI18n.ts';
 
 // ===== настройки раскроя листов =====
@@ -35,7 +34,7 @@ const gcs = (): GlassCutSettings => (gc = gc || loadGlassCut());
 
 // ===== сбор стёкол и сеток проекта =====
 interface SizeRow { w: number; h: number; n: number; }
-interface GlassGroup { code: string; name: string; swatch: string; rows: SizeRow[]; count: number; area: number; }
+interface GlassGroup { key: string; code: string; glassUnit?: string; name: string; swatch: string; rows: SizeRow[]; count: number; area: number; }
 interface PaneList { glass: GlassGroup[]; nets: SizeRow[]; netCount: number; netArea: number; }
 
 // одинаковые размеры складываются; сортировка — крупные первыми
@@ -53,8 +52,14 @@ export function collectPanes(project: Project): PaneList {
     if(!qty) return;
     const g = elementGeometry(e, mat);
     const gt = findGlass(e.glass);
-    let grp = glass.find(x => x.code === gt.code);
-    if(g.glasses.length && !grp){ grp = { code:gt.code, name:gt.name, swatch:'background:' + glassSwatchCss(gt), rows:[], count:0, area:0 }; glass.push(grp); }
+    const gu = e.glassUnit || '';
+    const key = gu ? gt.code + '\0' + gu : gt.code;
+    let grp = glass.find(x => x.key === key);
+    if(g.glasses.length && !grp){
+      grp = { key, code:gt.code, ...(gu ? { glassUnit: gu } : {}), name: gu ? gt.name + ' · ' + gu : gt.name,
+              swatch:'background:' + glassSwatchCss(gt), rows:[], count:0, area:0 };
+      glass.push(grp);
+    }
     g.glasses.forEach(p => { addSize(grp!.rows, p.w, p.h, qty); grp!.count += qty; grp!.area += p.w * p.h / 1e6 * qty; });
     g.nets.forEach(p => addSize(nets, p.w, p.h, qty));
   });
@@ -101,11 +106,14 @@ export function calcGlassCut(): void {
   if(!project) return;
   const list = collectPanes(project);
   const P = gcs();
-  glassResults = list.glass.map(g => {
-    const pieces: SheetPiece[] = [];
-    g.rows.forEach(r => { for(let i = 0; i < r.n; i++) pieces.push({ w:r.w, h:r.h, label:r.w + '×' + r.h }); });
-    return { code:g.code, name:g.name, res:sheetCut(pieces, P) };
+  // раскрой листов считается по цвету стекла как раньше (стеклопакеты не делят лист)
+  const byCode = new Map<string, { code: string; name: string; pieces: SheetPiece[] }>();
+  list.glass.forEach(g => {
+    let entry = byCode.get(g.code);
+    if(!entry){ entry = { code:g.code, name:findGlass(g.code).name, pieces:[] }; byCode.set(g.code, entry); }
+    g.rows.forEach(r => { for(let i = 0; i < r.n; i++) entry!.pieces.push({ w:r.w, h:r.h, label:r.w + '×' + r.h }); });
   });
+  glassResults = [...byCode.values()].map(g => ({ code:g.code, name:g.name, res:sheetCut(g.pieces, P) }));
   renderGlassScreen();
 }
 
@@ -210,8 +218,12 @@ async function buildAndShareGlassPdf(): Promise<void> {
   pdfState.busy = true;
   showToast('Готовлю PDF…');
   try{
-    const blob = new Blob([pdfFromJpegs(await buildGlassPdfPages(project))], { type:'application/pdf' });
-    await deliverFile(blob, 'Стёкла — ' + safeFileName(project.name, 'Проект') + '.pdf', 'Стёкла — ' + project.name);
+    const jpegs = await buildGlassPdfPages(project);
+    openPdfPreview({
+      jpegs,
+      fileName: 'Стёкла — ' + safeFileName(project.name, 'Проект') + '.pdf',
+      title: 'Стёкла — ' + project.name
+    });
   }catch(err){
     console.error(err);
     showToast('Не удалось создать PDF');

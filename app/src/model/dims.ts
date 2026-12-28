@@ -117,9 +117,9 @@ export function setNodeSize(parent: TreeNode, index: number, value: number): boo
 
 // Сегмент, за которым стоят несколько узлов (один импост в нескольких строках): все сдвигаются на одну и ту же
 // величину; если хотя бы один не принял — откат всех (правка не бывает наполовину синхронизированной).
-export function setNodeSizeSynced(e: WinElement, nodes: NodeRef[], value: number): boolean {
+export function setNodeSizeSyncedInRoot(root: TreeNode | null | undefined, nodes: NodeRef[], value: number): boolean {
   const targets = (nodes || [])
-    .map(item => ({ item, node:findNode(e.root, item.nid) }))
+    .map(item => ({ item, node:findNode(root, item.nid) }))
     .filter((t): t is { item: NodeRef; node: TreeNode } => !!t.node && Array.isArray(t.node.sizes) && t.node.sizes[t.item.index] !== undefined);
   if(!targets.length) return false;
   const delta = value - targets[0].node.sizes![targets[0].item.index];
@@ -132,6 +132,16 @@ export function setNodeSizeSynced(e: WinElement, nodes: NodeRef[], value: number
     }
   }
   return true;
+}
+
+export function setNodeSizeSynced(e: WinElement, nodes: NodeRef[], value: number): boolean {
+  return setNodeSizeSyncedInRoot(e.root, nodes, value);
+}
+
+export function setBlockNodeSizeSynced(e: WinElement, partIdx: number, nodes: NodeRef[], value: number): boolean {
+  const part = e.parts && e.parts[partIdx];
+  if(!part) return false;
+  return setNodeSizeSyncedInRoot(part.root, nodes, value);
 }
 
 // Прибавить delta к крайней ячейке вдоль оси (ширина — правый столбец, высота — ВЕРХНИЙ ряд, как в старом проекте).

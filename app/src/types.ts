@@ -7,8 +7,29 @@ export type Edge = 'left' | 'right' | 'top' | 'bottom';
 export type OpeningType = 'Turn' | 'Tilt' | 'TiltTurn' | 'Door' | 'Sliding' | 'FixSliding';
 export type Fill = 'glass' | 'panelV' | 'panelH';
 export type Divider = 'cap' | 'adapter';     // Interlock (0 мм) / Front Locking (6 мм) у раздвижных
-export type ElementType = 'casement' | 'sliding' | 'sill';
+export type ElementType = 'casement' | 'sliding' | 'sill' | 'block';
 export type Axis = 'width' | 'height';
+export type ActiveJointType = 'straight' | 'corner90' | 'bay135';
+export type JointType = ActiveJointType | 'none';
+export type BlockAlign = 'top' | 'bottom';
+export type BlockPartRole = 'window' | 'door';
+
+/** Отдельная рама внутри балконного / составного блока. */
+export interface BlockPart {
+  id: string;
+  label: string;
+  role: BlockPartRole;
+  type?: 'casement' | 'sliding';
+  width: number;
+  height: number;
+  align?: BlockAlign;
+  root: TreeNode;
+}
+
+/** Стык (соединительный профиль) между соседними рамами блока. */
+export interface BlockJoint {
+  type: JointType;
+}
 
 export interface Opening { type: OpeningType; hinge?: Edge; }
 
@@ -36,12 +57,16 @@ export interface WinElement {
   qty: number | string;
   color: string | null;
   glass?: string;
+  glassUnit?: string;          // название/формула стеклопакета (хранится целиком, не ссылкой на список)
   sill?: boolean;
   sillLen?: number;            // м
   sillWidth?: number;          // см
   net?: boolean;               // москитные сетки на открывающихся створках
   root?: TreeNode | null;
   slidingTemplate?: string | null;
+  parts?: BlockPart[];         // только для type === 'block': отдельные рамы слева направо
+  joints?: BlockJoint[];       // стыки между рамами (длина = parts.length - 1)
+  blockTemplate?: string;      // id шаблона блока (название, память размеров)
   dimG?: { width: boolean; height: boolean };
   history: string[];
   redo: string[];
@@ -59,6 +84,7 @@ export interface Project {
   elements: WinElement[];
   defaultColor?: string;
   defaultGlass?: string;
+  defaultGlassUnit?: string;
   // смета проекта (необязательные — у старых проектов их нет)
   works?: Partial<Record<WorkKey, boolean>>;     // какие работы включить в смету
   discount?: { mode: 'sum' | 'pct'; value: number };
@@ -93,12 +119,47 @@ export interface Layout extends SubLayout {
   elType?: ElementType;
 }
 
+export interface BlockPartLayout {
+  index: number;
+  part: BlockPart;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  layout: Layout;
+}
+
+export interface BlockJointLayout {
+  index: number;
+  joint: BlockJoint;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lengthMm: number;
+  leftIdx: number;
+  rightIdx: number;
+}
+
+export interface BlockLayout {
+  W: number;
+  H: number;
+  visualW: number;
+  parts: BlockPartLayout[];
+  joints: BlockJointLayout[];
+  profile: Profile;
+  color?: string;
+  glass?: string;
+  hasSill: boolean;
+}
+
 export interface ColorOption {
   code: string; name: string; hex: string | null; previewHex?: string; ral: string;
   metallic?: boolean; anodized?: boolean;
   laminate?: boolean;          // плёнка под дерево (Renolit) — доплата «Ламинация» в смете
 }
 export interface GlassType { code: string; name: string; tint: string; lt: number; desc: string; matte?: boolean; }
+export interface GlassUnit { name: string; price: number; }
 
 /**
  * Учёт отходов профиля в цене (как в romchi):
@@ -110,6 +171,7 @@ export type WasteMode = 'none' | 'percent' | 'full' | 'smart';
 
 export interface PriceSettings {
   profile: Record<Mat, Record<'frame' | 'mullion' | 'wSash' | 'dSash' | 'slidFrame' | 'slidSash', number>>;
+  connector: Record<Mat, Record<ActiveJointType, number>>;  // соединительные профили блоков, за метр
   accessory: Record<'Turn' | 'TiltTurn' | 'Tilt' | 'Door' | 'Sliding', number>;
   glass: number;
   panel: Record<Mat, number>;
@@ -121,6 +183,7 @@ export interface PriceSettings {
   currency: string;
   decimals: number;
   glassByType: Record<string, number>;   // цена за м² по виду стекла (код GLASS_TYPES); 0 — как glass
+  glassUnits?: GlassUnit[];              // свои стеклопакеты (формула + цена за м²); по умолчанию нет
   bead: number;                // штапик, за метр
   seal: number;                // уплотнитель, за метр
   colorPct: { colored: number; laminated: number };   // доплата к профилю, %: цветной / ламинация (белый — без доплаты)
@@ -152,4 +215,7 @@ export interface PdfOptions { lang: PdfLang; prices: boolean; sizes: boolean; }
 
 /** Ссылка на сегмент линейки: узел и индекс ячейки в нём. */
 export interface NodeRef { nid: number; index: number; }
-export type DimEditing = Axis | { nodes: NodeRef[]; axis: Axis; off: number };
+export type DimEditing =
+  | Axis
+  | { nodes: NodeRef[]; axis: Axis; off: number; partIdx?: number }
+  | { kind: 'blockPart'; partIdx: number; axis: Axis };

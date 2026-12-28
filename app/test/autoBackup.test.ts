@@ -115,6 +115,21 @@ test('projectFingerprint: одинаковые проекты (кроме id и 
   assert.notEqual(projectFingerprint(a), projectFingerprint({ ...b, name: 'Петров' }));
 });
 
+test('projectFingerprint: дата «Сегодня» (в любом регистре и с пробелами) совпадает с пустой, конкретная дата — нет', () => {
+  const base = { id: 1, number: 1, name: 'Иванов', elements: [] };
+  const fpEmpty = projectFingerprint({ ...base, date: '' });
+  assert.equal(projectFingerprint({ ...base, date: 'Сегодня' }), fpEmpty);
+  assert.equal(projectFingerprint({ ...base, date: 'сегодня' }), fpEmpty);
+  assert.equal(projectFingerprint({ ...base, date: '  Сегодня  ' }), fpEmpty);
+  assert.notEqual(projectFingerprint({ ...base, date: '05.11.2025' }), fpEmpty);
+});
+
+test('projectFingerprint: разный порядок ключей (создание vs импорт) не создаёт дубль', () => {
+  const created = { id: 1, date: '28.12.2026', type: 'pvc', elements: [], number: 1, name: 'Иванов', phone: '', address: '', description: '' };
+  const imported = { id: 9, number: 2, name: 'Иванов', date: '28.12.2026', type: 'pvc', phone: '', address: '', description: '', elements: [] };
+  assert.equal(projectFingerprint(created), projectFingerprint(imported));
+});
+
 test('запись не удалась совсем — false без исключения, следующее изменение пробует снова', async () => {
   const f = fakeFs({ failWrites: 2 });
   const ab = createAutoBackup({ fs: f.fs, getJson: () => '{}', tag: 'AB3D', now: () => day('2026-10-18'), delayMs: 10 });

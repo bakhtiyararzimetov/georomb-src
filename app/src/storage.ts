@@ -1,7 +1,7 @@
 // Сохранение проектов в localStorage. Ключ не меняется — иначе пользователи потеряют проекты.
 import { S } from './state.ts';
 import type { Project } from './types.ts';
-import { maxNodeId } from './model/tree.ts';
+import { maxElementNodeId } from './model/tree.ts';
 import { showToast } from './ui/dom.ts';
 
 export const PROJECTS_STORAGE_KEY = 'iwd.projects.v1';
@@ -84,7 +84,7 @@ export function loadProjects(): void {
         e.history = []; e.redo = [];
         if(e.type === 'sill' && e.sill){ e.sill = false; e.sillLen = 0; e.sillWidth = 0; }   // у отдельного подоконника своего нет
         if(Number.isFinite(e.id)) S.nextElemId = Math.max(S.nextElemId, e.id + 1);
-        S.nextNodeId = Math.max(S.nextNodeId, maxNodeId(e.root) + 1);         // новые узлы не должны повторять nid загруженных
+        S.nextNodeId = Math.max(S.nextNodeId, maxElementNodeId(e) + 1);       // новые узлы не должны повторять nid загруженных
       });
       S.nextId = Math.max(S.nextId, p.id + 1);
     });

@@ -338,7 +338,7 @@
       <button class="icon-btn" aria-label="Поделиться" title="Поделиться" onclick="shareProjectPdf()">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none"><circle cx="18" cy="5" r="3" stroke="currentColor" stroke-width="1.8"/><circle cx="6" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="19" r="3" stroke="currentColor" stroke-width="1.8"/><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4" stroke="currentColor" stroke-width="1.8"/></svg>
       </button>
-      <button class="icon-btn" aria-label="Добавить элемент" onclick="openElementForm()">
+      <button class="icon-btn" aria-label="Добавить элемент" onclick="openTemplateScreen()">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="13" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M18 15v6M15 18h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
       <button class="icon-btn" aria-label="Расчёт стоимости" onclick="openPriceEstimate()">
@@ -361,6 +361,24 @@
   <div class="project-canvas" id="projectCanvas"></div>
 </div>
 
+<div class="screen" id="templateScreen">
+  <header class="topbar">
+    <button class="icon-btn" aria-label="Назад" onclick="closeTemplateScreen()">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M15 18l-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <span class="topbar-title">Новое окно</span>
+    <button class="tpl-manual" onclick="openManualFromTemplates()">Вручную</button>
+  </header>
+  <div class="tpl-tabs">
+    <button class="tpl-tab active" data-tab="popular">Популярные</button>
+    <button class="tpl-tab" data-tab="all">Все схемы</button>
+    <button class="tpl-tab" data-tab="blocks">Блоки</button>
+    <button class="tpl-tab" data-tab="sliding">Раздвижные</button>
+    <button class="tpl-tab" data-tab="mine">Мои</button>
+  </div>
+  <main class="screen-body" id="templateBody"></main>
+</div>
+
 <div class="screen" id="elementScreen">
   <div class="modal-topbar">
     <button class="topbar-btn muted" onclick="closeElementForm()">Отменить</button>
@@ -380,6 +398,11 @@
           <input type="radio" name="elemType" value="sliding">
           <span class="radio-dot"></span>
           Раздвижение
+        </label>
+        <label class="radio-opt">
+          <input type="radio" name="elemType" value="block">
+          <span class="radio-dot"></span>
+          Блок
         </label>
       </div>
     </div>
@@ -455,6 +478,13 @@
         <span class="chevron">⌄</span>
       </div>
     </div>
+    <div class="form-row inline" id="elemGlassUnitRow">
+      <div class="form-label">Стеклопакет</div>
+      <div class="form-input-wrap color-trigger" onclick="openGlassUnitPicker('elemGlassUnit')">
+        <select class="form-input" id="elemGlassUnit"></select>
+        <span class="chevron">⌄</span>
+      </div>
+    </div>
     <div class="form-row inline">
       <div class="form-label">Ширина</div>
       <input class="form-input" id="elemWidth" type="text" inputmode="numeric" placeholder="1500" oninput="updateSillLenPlaceholder()">
@@ -489,7 +519,7 @@
       <button class="icon-btn" aria-label="3D-вид" title="3D-вид" onclick="open3DView()">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
       </button>
-      <button class="icon-btn" aria-label="Добавить элемент" onclick="openElementForm()">
+      <button class="icon-btn" aria-label="Добавить элемент" onclick="openTemplateScreen()">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="13" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M18 15v6M15 18h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
       <button class="icon-btn" aria-label="Ещё" onclick="toggleElementMenu(event)">
@@ -503,6 +533,7 @@
       <button class="popup-menu-item danger" onclick="confirmDeleteCurrentElement()">Удалить элемент</button>
       <button class="popup-menu-item" onclick="clearCurrentElement()">Очистить элемент</button>
       <button class="popup-menu-item" onclick="copyCurrentElement()">Копировать элемент</button>
+      <button class="popup-menu-item" id="saveAsTemplateMenuItem" onclick="openSaveAsTemplate()">Сохранить как заготовку</button>
       <button class="popup-menu-item" onclick="openElementSummary()">Резюме элемента</button>
     </div>
   </div>
@@ -527,6 +558,8 @@
       </div>
     </div>
   </div>
+  <div class="tpl-sizebar" id="tplSizeBar"><b class="tpl-cur"></b><div class="tpl-sizes"></div><button class="tpl-remove" onclick="removeTemplateElement()">Убрать</button><button class="tpl-close" aria-label="Скрыть" onclick="closeTemplateSizeBar()">×</button></div>
+  <div class="block-dock" id="blockDock"></div>
   <div class="elem-step" id="elemStep">
     <button class="elem-step-btn" aria-label="Предыдущий элемент" onclick="stepElement(-1)">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M15 18l-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -668,6 +701,28 @@
   </div>
 </div>
 
+<!-- Предпросмотр PDF перед отправкой -->
+<div class="screen" id="pdfPreviewScreen">
+  <header>
+    <button class="icon-btn" aria-label="Назад" onclick="closePdfPreview()">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M15 18l-6-6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <h1 id="pdfPreviewTitle" style="flex:1; text-align:left; margin-left:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Предпросмотр PDF</h1>
+    <div class="header-actions pdf-zoom-bar">
+      <button class="icon-btn pdf-zoom-btn" type="button" aria-label="Уменьшить" onclick="zoomPdfPreview(-0.5)">−</button>
+      <span class="pdf-zoom-val" id="pdfPreviewZoom">100%</span>
+      <button class="icon-btn pdf-zoom-btn" type="button" aria-label="Увеличить" onclick="zoomPdfPreview(0.5)">+</button>
+    </div>
+  </header>
+  <div class="pdf-preview-body" id="pdfPreviewBody">
+    <div class="pdf-preview-pages" id="pdfPreviewPages"></div>
+  </div>
+  <div class="pdf-preview-actions">
+    <button class="btn" type="button" onclick="closePdfPreview()">Назад</button>
+    <button class="btn primary" type="button" id="pdfPreviewShareBtn" onclick="sharePreviewedPdf()">Поделиться</button>
+  </div>
+</div>
+
 <div class="screen" id="warehouseScreen">
   <header>
     <button class="icon-btn" aria-label="Назад" onclick="closeWarehouse()">
@@ -787,7 +842,7 @@
       <label>Номер элемента</label>
       <input id="editElemNumber" type="text" disabled>
     </div>
-    <div class="edit-elem-row">
+    <div class="edit-elem-row" id="editElemTypeRow">
       <label>Тип элемента</label>
       <div class="radio-group">
         <label class="radio-opt">
@@ -869,11 +924,17 @@
         <select id="editElemGlass" onchange="updateGlassSwatch('editElemGlass','editElemGlassSwatch')"></select>
       </div>
     </div>
-    <div class="edit-elem-row">
+    <div class="edit-elem-row" id="editElemGlassUnitRow">
+      <label>Стеклопакет</label>
+      <div class="color-row color-trigger" onclick="openGlassUnitPicker('editElemGlassUnit')">
+        <select id="editElemGlassUnit"></select>
+      </div>
+    </div>
+    <div class="edit-elem-row" id="editElemWidthRow">
       <label>Ширина, мм</label>
       <input id="editElemWidth" type="text" inputmode="numeric" oninput="updateEditSillLenPlaceholder()">
     </div>
-    <div class="edit-elem-row">
+    <div class="edit-elem-row" id="editElemHeightRow">
       <label>Высота, мм</label>
       <input id="editElemHeight" type="text" inputmode="numeric">
     </div>
@@ -938,6 +999,48 @@
     <div class="sheet-actions">
       <button class="btn" onclick="closeColorPicker()" style="flex:1;">Отменить</button>
     </div>
+  </div>
+</div>
+
+<!-- Стеклопакет: добавить / изменить -->
+<div class="sheet-backdrop" id="glassUnitBackdrop" onclick="if(event.target===this) closeGlassUnitForm()">
+  <div class="sheet wh-sheet">
+    <h2 id="glassUnitFormTitle">Новый стеклопакет</h2>
+    <div class="wh-field">
+      <label>Название / формула</label>
+      <input id="glassUnitName" type="text" maxlength="40" placeholder="напр. 4-16-4 или 4И-10-4-10-4">
+    </div>
+    <div class="wh-field">
+      <label>Цена за м² (необязательно)</label>
+      <input id="glassUnitPrice" type="text" inputmode="decimal" placeholder="0">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn" onclick="closeGlassUnitForm()">Отменить</button>
+      <button class="btn primary" onclick="saveGlassUnitForm()">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Своя заготовка: название (сохранение / переименование) -->
+<div class="sheet-backdrop" id="tplNameBackdrop" onclick="if(event.target===this) closeTemplateNameDialog()">
+  <div class="sheet wh-sheet">
+    <h2 id="tplNameTitle">Сохранить как заготовку</h2>
+    <div class="wh-field">
+      <label>Название</label>
+      <input id="tplNameInput" type="text" maxlength="40" placeholder="1300 × 1400">
+    </div>
+    <div class="sheet-actions">
+      <button class="btn" onclick="closeTemplateNameDialog()">Отменить</button>
+      <button class="btn primary" onclick="saveTemplateNameDialog()">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Меню своей заготовки по долгому нажатию -->
+<div class="pcm-backdrop" id="tplMineMenuBackdrop" onclick="mineMenuBackdropClick(event)">
+  <div class="pcm-menu" id="tplMineMenu" role="menu">
+    <button class="pcm-item" role="menuitem" onclick="mineMenuAction('rename')">Переименовать</button>
+    <button class="pcm-item danger" role="menuitem" onclick="mineMenuAction('delete')">Удалить</button>
   </div>
 </div>
 

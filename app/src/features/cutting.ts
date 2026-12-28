@@ -6,10 +6,9 @@ import { elementColorHex, findColor, projectMat } from '../data/colors.ts';
 import { elementGeometry, pieceCount } from '../model/pricing.ts';
 import { CUT_BUDGET_MS, type CutPlan, type CutResult, type CutVariant, type Scrap, cutOptimize } from '../model/cutOptimizer.ts';
 import { CUT_PROFILE_ICONS } from '../render/icons.ts';
-import { deliverFile } from '../platform/share.ts';
 import { getCurrentProject, notifyDataChanged } from '../storage.ts';
 import { PDF_DIM, PDF_FONT, PDF_GREY, PDF_INK, PDF_LINE, PDF_M, PDF_PH, PDF_PW, type JpegPage, type PdfPage,
-         pdfCanvasJpeg, pdfFromJpegs, pdfNewPage, pdfState, pdfText, safeFileName } from './pdf.ts';
+         openPdfPreview, pdfCanvasJpeg, pdfNewPage, pdfState, pdfText, safeFileName } from './pdf.ts';
 import { saveWarehouse, wh } from './warehouse.ts';
 import { showTab } from './navigation.ts';
 import { openPdfOptions, pdfRole, pdfT } from './pdfI18n.ts';
@@ -18,17 +17,22 @@ import { parseMm } from '../model/layout.ts';
 export const CUT_ROLE_LABEL: Record<string, string> = {
   frame:'Рама', mullion:'Импост', wSash:'Створка окна', dSash:'Створка двери',
   slidFrame:'Рама (раздвижная)', slidSash:'Створка (раздвижная)',
+  jointStraight:'Соединитель прямой', joint90:'Соединитель 90°', joint135:'Соединитель 135°',
   bead:'Штапик', panel:'Панель (планки)', sill:'Подоконник',
   reinf:'Армирование', net:'Профиль москитной сетки'
 };
-const CUT_ROLE_ORDER: Record<string, number> = { frame:0, slidFrame:0, mullion:1, wSash:2, slidSash:2, dSash:3, reinf:4, bead:5, panel:6, net:7, sill:8 };
+const CUT_ROLE_ORDER: Record<string, number> = {
+  frame:0, slidFrame:0, mullion:1, wSash:2, slidSash:2, dSash:3,
+  jointStraight:4, joint90:4, joint135:4,
+  reinf:5, bead:6, panel:7, net:8, sill:9
+};
 // армирование — оцинкованная сталь, цвет у него один
 const REINF_COLOR = { code:'', name:'Оцинкованная сталь', hex:'#9aa3ad' };
 const CUT_STOCK_CHOICES = [6000, 6500];
 // сечения профилей из romchi; у раздвижных своих картинок нет — рама (l) и створка (z)
 const CUT_ROLE_ICON: Record<Mat, Record<string, string>> = {
-  pvc:{ frame:'plastic_l', slidFrame:'plastic_l', mullion:'plastic_t', wSash:'plastic_z', slidSash:'plastic_z', dSash:'plastic_balkon_z', bead:'plastic_shtapik_paket', panel:'plastic_lambri', sill:'shelf' },
-  alu:{ frame:'alumin_l',  slidFrame:'alumin_l',  mullion:'alumin_t',  wSash:'alumin_z',  slidSash:'alumin_z',  dSash:'alumin_balkon_z',  bead:'alumin_shtapik_paket',  panel:'alumin_lambri',  sill:'shelf' }
+  pvc:{ frame:'plastic_l', slidFrame:'plastic_l', mullion:'plastic_t', wSash:'plastic_z', slidSash:'plastic_z', dSash:'plastic_balkon_z', jointStraight:'joint_straight', joint90:'joint_90', joint135:'joint_135', bead:'plastic_shtapik_paket', panel:'plastic_lambri', sill:'shelf' },
+  alu:{ frame:'alumin_l',  slidFrame:'alumin_l',  mullion:'alumin_t',  wSash:'alumin_z',  slidSash:'alumin_z',  dSash:'alumin_balkon_z',  jointStraight:'joint_straight', joint90:'joint_90', joint135:'joint_135', bead:'alumin_shtapik_paket',  panel:'alumin_lambri',  sill:'shelf' }
 };
 const roleIcon = (role: string, mat: Mat) => CUT_PROFILE_ICONS[(CUT_ROLE_ICON[mat] || CUT_ROLE_ICON.pvc)[role]];
 function cutIconSvg(role: string, mat: Mat): string {
@@ -541,8 +545,12 @@ async function buildAndShareCuttingPdf(): Promise<void> {
   pdfState.busy = true;
   showToast('Готовлю PDF…');
   try{
-    const blob = new Blob([pdfFromJpegs(await buildCuttingPdfPages(project, cuttingResults))], { type:'application/pdf' });
-    await deliverFile(blob, 'Раскрой — ' + safeFileName(project.name, 'Проект') + '.pdf', 'Раскрой — ' + project.name);
+    const jpegs = await buildCuttingPdfPages(project, cuttingResults);
+    openPdfPreview({
+      jpegs,
+      fileName: 'Раскрой — ' + safeFileName(project.name, 'Проект') + '.pdf',
+      title: 'Раскрой — ' + project.name
+    });
   }catch(err){
     console.error(err);
     showToast('Не удалось создать PDF');

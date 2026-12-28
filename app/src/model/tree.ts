@@ -64,12 +64,25 @@ export function maxNodeId(node: TreeNode | null | undefined): number {
   if(node.inner) m = Math.max(m, maxNodeId(node.inner));
   return m;
 }
+/** Максимальный nid среди всех узлов элемента (обычного или блока). */
+export function maxElementNodeId(e: WinElement | null | undefined): number {
+  if(!e) return 0;
+  let m = maxNodeId(e.root);
+  if(Array.isArray(e.parts)) e.parts.forEach(p => { m = Math.max(m, maxNodeId(p.root)); });
+  return m;
+}
 /** Новые nid всем узлам (копии элемента/проекта не должны повторять nid оригинала). */
 export function renumberTree(node: TreeNode | null | undefined): void {
   if(!node) return;
   node.nid = S.nextNodeId++;
   if(node.children) node.children.forEach(renumberTree);
   if(node.inner) renumberTree(node.inner);
+}
+/** Перенумерация всех деревьев элемента (обычного или составного блока). */
+export function renumberElement(e: WinElement | null | undefined): void {
+  if(!e) return;
+  if(e.root) renumberTree(e.root);
+  if(Array.isArray(e.parts)) e.parts.forEach(p => renumberTree(p.root));
 }
 
 // Все импосты одного направления в одной области — одна цепочка: вложенная ветка того же направления
@@ -108,7 +121,12 @@ export function applySlidingTemplate(e: WinElement, tag: string): void {
   e.slidingTemplate = tag;
 }
 
-export function isElementEmpty(e: WinElement | null | undefined): boolean {
-  const r = e && e.root;
+export function isTreeEmpty(r: TreeNode | null | undefined): boolean {
   return !r || (r.kind === 'leaf' && !r.opening && !r.inner && (!r.fill || r.fill === 'glass'));
+}
+
+export function isElementEmpty(e: WinElement | null | undefined): boolean {
+  if(!e) return true;
+  if(e.type === 'block' && Array.isArray(e.parts)) return e.parts.every(p => isTreeEmpty(p.root));
+  return isTreeEmpty(e.root);
 }

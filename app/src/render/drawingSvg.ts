@@ -1,6 +1,7 @@
 // Чертёж элемента для PDF — без DOM, поэтому им пользуются и приложение (features/pdf.ts), и сервер API (server/).
-import type { Layout, TreeNode, WinElement } from '../types.ts';
+import type { BlockLayout, Layout, TreeNode, WinElement } from '../types.ts';
 import { CONTOUR_COLOR, PROFILE_STROKE, buildSillSvg, buildSvg } from './svg.ts';
+import { buildBlockSvg } from './blockSvg.ts';
 import { pdfT } from '../features/pdfI18n.ts';
 import { glassShortName } from '../data/glass.ts';
 
@@ -23,6 +24,22 @@ export function drawingSvg(out: Layout, pxW: number, pxH: number, lineW: number)
     .replace(`viewBox="0 0 ${out.W} ${out.H}"`, `viewBox="${-mx} 0 ${out.W + mx * 2} ${out.H + mb}"`)
     .replace('width="100%" height="100%"', `width="${w}" height="${h}"`);
   return { svg, w, h, padX };
+}
+
+/** Чертёж составного блока для PDF: сохраняет пропорции viewBox, вписываясь в maxW × maxH. */
+export function blockDrawingSvg(
+  out: BlockLayout,
+  maxW: number,
+  maxH: number,
+  lineW: number,
+  showDims: boolean
+): { svg: string; w: number; h: number } {
+  const built = buildBlockSvg(out, { mode: showDims ? 'pdf' : 'thumb', showDims, lineW, gradId: 'pdfBlk' });
+  const sc = Math.min(maxW / built.vbW, maxH / built.vbH);
+  const w = Math.max(1, Math.round(built.vbW * sc));
+  const h = Math.max(1, Math.round(built.vbH * sc));
+  const svg = built.svg.replace('width="100%" height="100%"', `width="${w}" height="${h}"`);
+  return { svg, w, h };
 }
 
 // стекло в таблице PDF — без серии: «Голубой», а не «Голубой (Planibel Azur)», иначе не влезает и обрезается

@@ -1,6 +1,7 @@
 // История изменений элемента (снимки JSON) и проверка допустимости, как в старом проекте.
-import type { Project, TreeNode, WinElement } from '../types.ts';
+import type { BlockJoint, BlockPart, ElementType, Project, TreeNode, WinElement } from '../types.ts';
 import { insetRect, computeLayout, quadOk, parseMm } from './layout.ts';
+import { isBlockElement, partAsElement, syncBlockBounds } from './block.ts';
 import { profileFor, sashInset, sashProfile } from '../data/profiles.ts';
 import { getCurrentProject, saveProjects } from '../storage.ts';
 import { showToast } from '../ui/dom.ts';
@@ -10,12 +11,54 @@ export const INVALID_ELEMENT_MSG = 'Текущий элемент недопус
 
 export function resetHistory(e: WinElement | null | undefined): void { if(e){ e.history = []; e.redo = []; } }
 
+interface ElementSnap {
+  type?: ElementType;
+  width: number | string;
+  height: number | string;
+  root: TreeNode | null | undefined;
+  tpl: string | null;
+  glassUnit?: string;
+  parts?: BlockPart[];
+  joints?: BlockJoint[];
+  blockTemplate?: string;
+}
+
 export function snapshotElement(e: WinElement): string {
-  return JSON.stringify({ width:e.width, height:e.height, root:e.root, tpl:e.slidingTemplate || null });
+  const s: ElementSnap = { type:e.type, width:e.width, height:e.height, root:e.root, tpl:e.slidingTemplate || null };
+  if(e.glassUnit) s.glassUnit = e.glassUnit;
+  if(e.type === 'block' && Array.isArray(e.parts)){
+    s.parts = e.parts;
+    s.joints = e.joints || [];
+    if(e.blockTemplate) s.blockTemplate = e.blockTemplate;
+  }
+  return JSON.stringify(s);
 }
 export function restoreSnapshot(e: WinElement, str: string): void {
-  const s = JSON.parse(str) as { width: number | string; height: number | string; root: TreeNode | null; tpl: string | null };
-  e.width = s.width; e.height = s.height; e.root = s.root; e.slidingTemplate = s.tpl || null;
+  const s = JSON.parse(str) as ElementSnap;
+  if(s.type) e.type = s.type;
+  e.width = s.width; e.height = s.height; e.root = s.root ?? null; e.slidingTemplate = s.tpl || null;
+  if(s.glassUnit) e.glassUnit = s.glassUnit; else delete e.glassUnit;
+  if(e.type === 'block' && Array.isArray(s.parts)){
+    e.parts = s.parts;
+    e.joints = s.joints || [];
+    if(s.blockTemplate) e.blockTemplate = s.blockTemplate; else delete e.blockTemplate;
+    syncBlockBounds(e);
+  }else{
+    delete e.parts;
+    delete e.joints;
+    delete e.blockTemplate;
+  }
+}
+/** Стеклопакет переименован: старое название в снимках «Отменить»/«Вернуть» тоже заменяется, иначе отмена вернула бы его. */
+export function renameGlassUnitInHistory(e: WinElement, oldName: string, newName: string): void {
+  const fix = (str: string): string => {
+    const s = JSON.parse(str) as { glassUnit?: string };
+    if(s.glassUnit !== oldName) return str;
+    s.glassUnit = newName;
+    return JSON.stringify(s);
+  };
+  if(e.history) e.history = e.history.map(fix);
+  if(e.redo) e.redo = e.redo.map(fix);
 }
 export interface ChangeToken { snap: string; }
 export function beginChange(e: WinElement): ChangeToken {
@@ -42,6 +85,11 @@ export function isElementValid(e: WinElement, project?: Project | null): boolean
   if(e.type === 'sill'){
     const w = parseMm(e.width), h = parseMm(e.height);
     return w > 0 && h > 0;
+  }
+  if(e.type === 'block'){
+    if(!isBlockElement(e)) return false;
+    syncBlockBounds(e);
+    return e.parts.every(p => p.width > 0 && p.height > 0 && isElementValid(partAsElement(e, p), project));
   }
   try{
     const prof = profileFor(project !== undefined ? project : getCurrentProject());

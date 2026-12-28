@@ -1,43 +1,73 @@
 // Экран элемента: схема, размерные линии, панель инструментов, перетаскивание, ввод размеров, отмена/возврат.
 import { DEFAULT_H, DEFAULT_W, S } from '../state.ts';
-import type { Axis, Rect, TreeNode, WinElement } from '../types.ts';
-import { $, $input, isOpen, parseSize, showToast } from '../ui/dom.ts';
+import type { Axis, BlockPartRole, JointType, Rect, TreeNode, WinElement } from '../types.ts';
+import { $, $input, escapeHtml, isOpen, parseSize, showToast } from '../ui/dom.ts';
 import { elementColorHex } from '../data/colors.ts';
 import { OPENINGS, SLIDING_TEMPLATES, profileFor, sashBand } from '../data/profiles.ts';
 import { computeLayout, insetRect, layoutForDrawing, parseMm } from '../model/layout.ts';
 import {
-  applySlidingTemplate, ensureRoot, findNode, findParent, findSashOwner, firstLeaf, isElementEmpty, newLeaf, splitNode
+  JOINT_META, JOINT_TYPES, MAX_BLOCK_PARTS, MIN_BLOCK_PARTS, addBlockPartAt, blockLayoutForDrawing,
+  convertWindowToBlock, findNodeInBlock, isBlockElement, jointLengthMm, partAsElement, removeBlockPart,
+  setBlockJointType, syncBlockBounds, toggleBlockPartAlign, unwrapBlockToWindow, updateBlockPartSize
+} from '../model/block.ts';
+import {
+  applySlidingTemplate, ensureRoot, findNode, findParent, findSashOwner, firstLeaf, isElementEmpty, isTreeEmpty, newLeaf, splitNode
 } from '../model/tree.ts';
 import { INVALID_ELEMENT_MSG, beginChange, finishChange, resetHistory, restoreSnapshot, snapshotElement } from '../model/history.ts';
-import { type DimSeg, decodeNodeRefs, encodeNodeRefs, globalChain, setElementSize, setNodeSizeSynced } from '../model/dims.ts';
+import {
+  type DimSeg, decodeNodeRefs, encodeNodeRefs, globalChain, setBlockNodeSizeSynced, setElementSize, setNodeSizeSynced
+} from '../model/dims.ts';
+import { calcElement, fmtMoney, fmtNum } from '../model/pricing.ts';
 import { buildSillSvg, buildSvg } from '../render/svg.ts';
+import { buildBlockSvg } from '../render/blockSvg.ts';
 import { fitShapeWidth } from '../render/shapeFit.ts';
+import { createLeafTapRecognizer } from '../ui/leafTap.ts';
 import { sizeLimitError } from '../model/sizeLimit.ts';
 import { currentElement, getCurrentProject, saveProjects } from '../storage.ts';
 import { renderCanvas } from './projects.ts';
 import { TOOLS } from './tools.ts';
+import { hideTemplateSizeBar, onElementSizeEdited, syncTemplateSizeBar } from './templates.ts';
+
+let blockAddMenuOpen = false;
+
+function resetBlockSelection(e: WinElement | null | undefined): void {
+  S.selectedNid = null;
+  S.selectedBlockJointIdx = null;
+  S.blockSummaryOpen = false;
+  blockAddMenuOpen = false;
+  if(isBlockElement(e)){
+    // по умолчанию выделяем последнее окно (как «Правое окно» в макете) или первую часть
+    const lastWin = [...e.parts].map((p, i) => ({ p, i })).reverse().find(x => x.p.role === 'window');
+    S.selectedBlockPartIdx = lastWin ? lastWin.i : 0;
+  }else{
+    S.selectedBlockPartIdx = 0;
+  }
+}
 
 export function openElementView(elemId: number): void {
+  hideTemplateSizeBar();
   const project = getCurrentProject();
   if(!project) return;
   S.currentElementIndex = project.elements.findIndex(e => e.id === elemId);
   if(S.currentElementIndex === -1) S.currentElementIndex = 0;
   resetHistory(project.elements[S.currentElementIndex]);
-  S.selectedNid = null;
-  renderElementView();
+  resetBlockSelection(project.elements[S.currentElementIndex]);
   $('elementViewScreen').classList.add('open');
+  renderElementView();
 }
 export function closeElementView(): void {
+  hideTemplateSizeBar();
   $('elementViewScreen').classList.remove('open');
   renderCanvas();
 }
 export function stepElement(dir: number): void {
+  hideTemplateSizeBar();
   const project = getCurrentProject();
   if(!project) return;
   const total = project.elements.length;
   S.currentElementIndex = (S.currentElementIndex + dir + total) % total;
   resetHistory(project.elements[S.currentElementIndex]);
-  S.selectedNid = null;
+  resetBlockSelection(project.elements[S.currentElementIndex]);
   renderElementView();
 }
 
@@ -129,7 +159,8 @@ function fitShapeToScreen(W: number, H: number): void {
   const over = body.scrollHeight - body.clientHeight;
   if(over <= 0) return;
   const r = shape.getBoundingClientRect();
-  shape.style.maxWidth = Math.floor(fitShapeWidth(r.width, r.height - over, W, H)) + 'px';
+  // +2 px запас на округление aspect-ratio и выступающей подписи нижней размерной линии
+  shape.style.maxWidth = Math.floor(fitShapeWidth(r.width, r.height - over - 2, W, H)) + 'px';
 }
 // нижняя линейка ширины — строго по границам рамки (левая граница и ширина берутся со схемы)
 function syncWidthRuler(): void {
@@ -178,14 +209,344 @@ function renderSillView(e: WinElement): void {
   syncWidthRuler();
 }
 
+// ===== Редактор составного блока (рамы + стыки + живой расчёт) =====
+function clampBlockSelection(e: WinElement): void {
+  if(!isBlockElement(e)) return;
+  if(S.selectedBlockPartIdx < 0 || S.selectedBlockPartIdx >= e.parts.length) S.selectedBlockPartIdx = 0;
+  if(S.selectedBlockJointIdx != null && (S.selectedBlockJointIdx < 0 || S.selectedBlockJointIdx >= e.joints.length)){
+    S.selectedBlockJointIdx = null;
+  }
+}
+
+function jointTypeIcon(type: JointType): string {
+  if(type === 'straight'){
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="6" height="16" rx="1.2" stroke="currentColor" stroke-width="1.6" opacity="0.55"/><rect x="10.2" y="3" width="3.6" height="18" rx="1.2" fill="#f59e0b"/><rect x="15" y="4" width="6" height="16" rx="1.2" stroke="currentColor" stroke-width="1.6" opacity="0.55"/></svg>`;
+  }
+  if(type === 'corner90'){
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M5 19V7a2 2 0 0 1 2-2h12" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round"/><rect x="4" y="4" width="5" height="5" rx="1" fill="#3b82f6"/></svg>`;
+  }
+  if(type === 'bay135'){
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 17l6-9h10" stroke="#7c3aed" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="8" r="2.8" fill="#8b5cf6"/></svg>`;
+  }
+  return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 4v16" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3" stroke-linecap="round"/><rect x="4" y="5" width="5" height="14" rx="1" stroke="currentColor" stroke-width="1.4" opacity="0.45"/><rect x="15" y="5" width="5" height="14" rx="1" stroke="currentColor" stroke-width="1.4" opacity="0.45"/></svg>`;
+}
+
+/** Компактная кнопка «+ Пристыковать раму» для обычного створного окна — позволяет собирать блок с нуля из любого окна. */
+function renderWindowAttachBar(e: WinElement): void {
+  const dock = document.getElementById('blockDock');
+  if(!dock) return;
+  if(e.type !== 'casement'){
+    dock.classList.remove('open', 'is-single-attach');
+    dock.innerHTML = '';
+    return;
+  }
+  dock.classList.add('open', 'is-single-attach');
+  if(blockAddMenuOpen){
+    dock.innerHTML = `
+      <div class="blk-add-bar">
+        <button type="button" class="blk-act-chip primary" onclick="attachFrameAction('left', 'window')">← + Окно</button>
+        <button type="button" class="blk-act-chip" onclick="attachFrameAction('left', 'door')">← + Дверь</button>
+        <button type="button" class="blk-act-chip primary" onclick="attachFrameAction('right', 'window')">+ Окно →</button>
+        <button type="button" class="blk-act-chip" onclick="attachFrameAction('right', 'door')">+ Дверь →</button>
+        <button type="button" class="blk-act-chip close-x" onclick="toggleBlockAddMenu()" aria-label="Закрыть">×</button>
+      </div>`;
+  }else{
+    dock.innerHTML = `
+      <div class="blk-attach-row">
+        <button type="button" class="blk-attach-trigger" onclick="toggleBlockAddMenu()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="7" height="16" rx="1.5" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="4" width="7" height="16" rx="1.5" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2"/><path d="M12 7v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Пристыковать раму (собрать блок)</span>
+        </button>
+      </div>`;
+  }
+}
+
+function renderBlockDock(e: WinElement): void {
+  const dock = document.getElementById('blockDock');
+  const project = getCurrentProject();
+  if(!dock || !project || !isBlockElement(e)) return;
+  dock.classList.remove('is-single-attach');
+  clampBlockSelection(e);
+
+  const { H } = syncBlockBounds(e);
+  const cost = calcElement(e, project);
+  const pIdx = S.selectedBlockPartIdx;
+  const jIdx = S.selectedBlockJointIdx;
+  const part = e.parts[pIdx];
+  const joint = jIdx != null ? e.joints[jIdx] : null;
+
+  // Одна чистая строка действий (без дублирующей шторки — подробности по тапу на площадь открывают «Резюме элемента»)
+  let html = '';
+  if(joint != null && jIdx != null){
+    const leftP = e.parts[jIdx], rightP = e.parts[jIdx + 1];
+    const lenMm = jointLengthMm(leftP, rightP, joint, H);
+    const meta = JOINT_META[joint.type];
+    const cp = S.prices.connector?.[cost.mat];
+    const rate = joint.type !== 'none' && cp ? (cp[joint.type] || 0) : 0;
+    const jPrice = rate > 0 ? ` · ${fmtMoney(lenMm / 1000 * rate)}` : '';
+    html = `
+      <div class="blk-joint-panel">
+        <div class="blk-joint-head">
+          <div class="blk-joint-title">
+            <span class="blk-jbadge jt-${joint.type}">${escapeHtml(meta.badge)}</span>
+            <span>${escapeHtml(leftP.label)} ↔ ${escapeHtml(rightP.label)}</span>
+          </div>
+          <div class="blk-joint-right">
+            <span class="blk-joint-len">${lenMm > 0 ? fmtNum(lenMm / 1000, 2) + ' м' : '0 м'}${jPrice}</span>
+            <button type="button" class="blk-mini-close" onclick="selectBlockJoint(${jIdx})" aria-label="Готово">✓</button>
+          </div>
+        </div>
+        <div class="blk-joint-grid">
+          ${JOINT_TYPES.map(t => {
+            const m = JOINT_META[t];
+            const on = joint.type === t;
+            return `<button type="button" class="blk-jopt jt-${t}${on ? ' active' : ''}" onclick="changeBlockJoint(${jIdx}, '${t}')">
+              <span class="blk-jopt-ico">${jointTypeIcon(t)}</span>
+              <span class="blk-jopt-name">${escapeHtml(m.shortName)}</span>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>`;
+  }else if(blockAddMenuOpen){
+    html = `
+      <div class="blk-add-bar">
+        <button type="button" class="blk-act-chip primary" onclick="attachFrameAction('left', 'window')">← + Окно</button>
+        <button type="button" class="blk-act-chip" onclick="attachFrameAction('left', 'door')">← + Дверь</button>
+        <button type="button" class="blk-act-chip primary" onclick="attachFrameAction('right', 'window')">+ Окно →</button>
+        <button type="button" class="blk-act-chip" onclick="attachFrameAction('right', 'door')">+ Дверь →</button>
+        <button type="button" class="blk-act-chip close-x" onclick="toggleBlockAddMenu()" aria-label="Закрыть">×</button>
+      </div>`;
+  }else if(part){
+    const canAdd = e.parts.length < MAX_BLOCK_PARTS;
+    const alignLabel = part.align === 'bottom' ? '↓ Низ' : '↑ Верх';
+    const singleJoint = e.joints.length === 1;
+    const jointPills = e.joints.map((jt, i) => {
+      const m = JOINT_META[jt.type];
+      const lenMm = jointLengthMm(e.parts[i], e.parts[i + 1], jt, H);
+      const lenSuffix = singleJoint && lenMm > 0 ? ` · ${fmtNum(lenMm / 1000, 1)} м` : '';
+      return `<button type="button" class="blk-joint-pill jt-${jt.type}" title="Стык ${i + 1}: ${escapeHtml(m.name)}" onclick="selectBlockJoint(${i})"><span class="blk-jdot"></span>${escapeHtml(m.badge)}${lenSuffix}</button>`;
+    }).join('');
+    html = `
+      <div class="blk-compact-bar">
+        ${canAdd ? `<button type="button" class="blk-act-chip primary" onclick="toggleBlockAddMenu()">+ Рама</button>` : ''}
+        <button type="button" class="blk-act-chip" onclick="flipBlockPartAlign(${pIdx})" title="Выравнивание активной рамы">${alignLabel}</button>
+        <div class="blk-compact-joints">${jointPills}</div>
+        <button type="button" class="blk-act-chip blk-area-chip" onclick="openElementSummary()" title="Открыть резюме элемента">${fmtNum(cost.g.area, 2)} м²</button>
+        <button type="button" class="blk-act-chip danger" onclick="removeBlockPartAction(${pIdx})" title="Убрать выбранную раму">${e.parts.length === MIN_BLOCK_PARTS ? 'Разъед.' : 'Убрать'}</button>
+      </div>`;
+  }
+
+  dock.innerHTML = html;
+  dock.classList.add('open');
+}
+
+function fitBlockShape(vbW: number, vbH: number): void {
+  const shape = $('elemShape');
+  const body = document.querySelector<HTMLElement>('.elem-view-body');
+  shape.style.maxWidth = '';
+  if(!body) return;
+  const cs = getComputedStyle(body);
+  const availW = body.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+  const availH = body.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - 2;
+  if(availW > 0 && availH > 0){
+    shape.style.maxWidth = Math.max(80, Math.floor(fitShapeWidth(availW, availH, vbW, vbH))) + 'px';
+  }
+}
+
+function renderBlockView(e: WinElement): void {
+  const project = getCurrentProject();
+  if(!project || !isBlockElement(e)) return;
+  clampBlockSelection(e);
+  syncBlockBounds(e);
+
+  const scr = $('elementViewScreen');
+  scr.classList.add('is-block');
+  $('elementViewTitle').textContent = String(S.currentElementIndex + 1);
+  $('elemHeightTotal').style.display = 'none';
+  $('elemHeightDims').style.display = 'none';
+  $('elemWidthTotal').style.display = 'none';
+  $('elemWidthDims').innerHTML = '';
+  clearExtraRulers();
+
+  const blk = blockLayoutForDrawing(e, project);
+  blk.color = elementColorHex(e, project);
+  blk.glass = e.glass;
+  const built = buildBlockSvg(blk, {
+    mode: 'editor',
+    selectedPartIdx: S.selectedBlockPartIdx,
+    selectedJointIdx: S.selectedBlockJointIdx,
+    selectedNid: S.selectedNid,
+    showDims: true,
+    gradId: 'glassGradEd'
+  });
+
+  const shape = $('elemShape');
+  shape.style.aspectRatio = `${built.vbW}/${built.vbH}`;
+  shape.innerHTML = built.svg;
+
+  renderToolbar(e);
+  renderBlockDock(e);
+  updateHistoryButtons(e);
+  fitBlockShape(built.vbW, built.vbH);
+}
+
+export function selectBlockPart(idx: number): void {
+  const e = currentElement();
+  if(!isBlockElement(e) || !e.parts[idx]) return;
+  S.selectedBlockPartIdx = idx;
+  S.selectedBlockJointIdx = null;
+  if(S.selectedNid != null){
+    const found = findNodeInBlock(e, S.selectedNid);
+    if(!found || found.partIdx !== idx) S.selectedNid = null;
+  }
+  renderElementView();
+}
+
+export function selectBlockJoint(idx: number): void {
+  const e = currentElement();
+  if(!isBlockElement(e) || !e.joints[idx]) return;
+  S.selectedBlockJointIdx = (S.selectedBlockJointIdx === idx) ? null : idx;
+  S.selectedNid = null;
+  renderElementView();
+}
+
+export function changeBlockJoint(idx: number, type: JointType): void {
+  const e = currentElement();
+  if(!isBlockElement(e) || !e.joints[idx]) return;
+  const tok = beginChange(e);
+  setBlockJointType(e, idx, type);
+  finishChange(e, tok);
+  renderElementView();
+  renderCanvas();
+}
+
+export function flipBlockPartAlign(idx: number): void {
+  const e = currentElement();
+  if(!isBlockElement(e) || !e.parts[idx]) return;
+  const tok = beginChange(e);
+  toggleBlockPartAlign(e, idx);
+  finishChange(e, tok);
+  renderElementView();
+  renderCanvas();
+}
+
+export function toggleBlockAddMenu(): void {
+  blockAddMenuOpen = !blockAddMenuOpen;
+  S.selectedBlockJointIdx = null;
+  renderElementView();
+}
+
+export function attachFrameAction(side: 'left' | 'right', role: BlockPartRole): void {
+  const e = currentElement();
+  if(!e) return;
+  blockAddMenuOpen = false;
+  if(e.type === 'casement'){
+    const tok = beginChange(e);
+    const newIdx = convertWindowToBlock(e, side, role, role === 'window');
+    if(newIdx == null){ restoreSnapshot(e, tok.snap); return; }
+    if(finishChange(e, tok)){
+      S.selectedBlockPartIdx = newIdx;
+      S.selectedBlockJointIdx = null;
+      S.selectedNid = null;
+    }
+    renderElementView();
+    renderCanvas();
+    return;
+  }
+  if(!isBlockElement(e)) return;
+  const tok = beginChange(e);
+  const newIdx = addBlockPartAt(e, side, role, role === 'window');
+  if(newIdx == null){ showToast(`Максимум ${MAX_BLOCK_PARTS} частей в блоке`); return; }
+  if(finishChange(e, tok)){
+    S.selectedBlockPartIdx = newIdx;
+    S.selectedBlockJointIdx = null;
+    S.selectedNid = null;
+  }
+  renderElementView();
+  renderCanvas();
+}
+
+export function addBlockPartAction(role: BlockPartRole): void {
+  attachFrameAction('right', role);
+}
+
+export function removeBlockPartAction(idx: number): void {
+  const e = currentElement();
+  if(!isBlockElement(e)) return;
+  const tok = beginChange(e);
+  if(e.parts.length <= MIN_BLOCK_PARTS){
+    if(!unwrapBlockToWindow(e, idx)) return;
+    if(finishChange(e, tok)){
+      S.selectedBlockPartIdx = 0;
+      S.selectedBlockJointIdx = null;
+      S.selectedNid = null;
+      blockAddMenuOpen = false;
+    }
+    renderElementView();
+    renderCanvas();
+    return;
+  }
+  if(!removeBlockPart(e, idx)) return;
+  if(finishChange(e, tok)){
+    S.selectedBlockPartIdx = Math.max(0, Math.min(idx, e.parts.length - 1));
+    S.selectedBlockJointIdx = null;
+    S.selectedNid = null;
+  }
+  renderElementView();
+  renderCanvas();
+}
+
+export function toggleBlockSummary(): void {
+  S.blockSummaryOpen = !S.blockSummaryOpen;
+  renderElementView();
+}
+
+export function editBlockNodeDim(partIdx: number, nodeRefs: string, axis: Axis, off: number): void {
+  const e = currentElement();
+  if(!isBlockElement(e) || !e.parts[partIdx]) return;
+  const part = e.parts[partIdx];
+  const list = decodeNodeRefs(nodeRefs)
+    .map(r => ({ nid:r.nid, index:r.index, node:findNode(part.root, r.nid) }))
+    .filter(r => r.node && Array.isArray(r.node.sizes) && r.node.sizes[r.index] !== undefined);
+  if(!list.length) return;
+  S.selectedBlockPartIdx = partIdx;
+  S.selectedBlockJointIdx = null;
+  off = off || 0;
+  S.dimEditing = { nodes:list.map(r => ({ nid:r.nid, index:r.index })), axis, off, partIdx };
+  $('dimSheetTitle').textContent = `${part.label} · ${axis === 'width' ? 'ширина створки, мм' : 'высота створки, мм'}`;
+  $input('dimInput').value = String(Math.round(list[0].node!.sizes![list[0].index] + off));
+  $('dimBackdrop').classList.add('open');
+  focusDimInput();
+}
+
+export function editBlockPartDim(partIdx: number, axis: Axis): void {
+  const e = currentElement();
+  if(!isBlockElement(e) || !e.parts[partIdx]) return;
+  S.selectedBlockPartIdx = partIdx;
+  S.selectedBlockJointIdx = null;
+  const part = e.parts[partIdx];
+  S.dimEditing = { kind: 'blockPart', partIdx, axis };
+  $('dimSheetTitle').textContent = `${part.label} · ${axis === 'width' ? 'ширина, мм' : 'высота, мм'}`;
+  $input('dimInput').value = String(Math.round(part[axis]));
+  $('dimBackdrop').classList.add('open');
+  focusDimInput();
+}
+
 export function renderElementView(): void {
   const project = getCurrentProject();
   if(!project || project.elements.length === 0) return;
   const e = project.elements[S.currentElementIndex];
+  const dock = document.getElementById('blockDock');
+  if(!isBlockElement(e)){
+    $('elementViewScreen').classList.remove('is-block');
+    if(dock && e.type !== 'casement'){ dock.classList.remove('open', 'is-single-attach'); dock.innerHTML = ''; }
+  }
+  syncTemplateSizeBar();       // до измерения схемы: полоска занимает часть высоты
   applyDimSides(e);            // до измерения схемы: от сторон размеров зависит её ширина
   $('elemStep').style.display = project.elements.length > 1 ? '' : 'none';
   $('elemStepLabel').textContent = (S.currentElementIndex + 1) + ' из ' + project.elements.length;
   if(e.type === 'sill'){ renderSillView(e); return; }
+  if(isBlockElement(e)){ renderBlockView(e); return; }
   ensureRoot(e);
   $('elementViewTitle').textContent = String(S.currentElementIndex + 1);
 
@@ -194,7 +555,7 @@ export function renderElementView(): void {
   const out = layoutForDrawing(e, project);
   out.color = elementColorHex(e, project); out.glass = e.glass;
   const { W, H } = out;
-  shape.innerHTML = buildSvg(W, H, out);
+  shape.innerHTML = buildSvg(W, H, out, S.selectedNid);
   // выступ подоконника за раму в px — от него отсчитываются выносные линии
   const body = document.querySelector<HTMLElement>('.elem-view-body')!;
   const setSillGaps = () => {
@@ -207,6 +568,7 @@ export function renderElementView(): void {
   renderDimBars(e, W, H);
   clearExtraRulers();
   renderToolbar(e);
+  renderWindowAttachBar(e);
   updateHistoryButtons(e);
   fitShapeToScreen(W, H);
   setSillGaps();               // схема могла сузиться — выступ подоконника в px тоже меньше
@@ -239,10 +601,25 @@ export function redoElement(): void {
   S.selectedNid = null;
   renderElementView();
 }
-// «Очистить»: пустая рама с одним стеклом; размеры остаются
+// «Очистить»: пустая рама с одним стеклом; у блока — очищает активную часть, сохраняя остальные рамы и размеры
 export function clearElementScheme(): void {
   const e = currentElement();
   if(!e || isElementEmpty(e)) return;
+  if(isBlockElement(e)){
+    clampBlockSelection(e);
+    const part = e.parts[S.selectedBlockPartIdx];
+    if(!part) return;
+    const tok = beginChange(e);
+    if(!isTreeEmpty(part.root)){
+      part.root = newLeaf();
+    }else{
+      e.parts.forEach(p => { p.root = newLeaf(); });
+    }
+    S.selectedNid = null;
+    finishChange(e, tok, true);
+    renderElementView();
+    return;
+  }
   const tok = beginChange(e);
   e.root = null;
   ensureRoot(e);
@@ -293,7 +670,8 @@ function renderToolbar(e: WinElement): void {
     }).join('');
     return;
   }
-  const node = S.selectedNid ? findNode(e.root, S.selectedNid) : null;
+  const activeRoot = isBlockElement(e) ? (e.parts[S.selectedBlockPartIdx]?.root || e.parts[0]?.root) : e.root;
+  const node = S.selectedNid ? (isBlockElement(e) ? findNodeInBlock(e, S.selectedNid)?.node || null : findNode(activeRoot, S.selectedNid)) : null;
   bar.innerHTML = TOOLS.map(t => {
     let active = false;
     if(node && node.kind === 'leaf'){
@@ -306,12 +684,36 @@ function renderToolbar(e: WinElement): void {
   }).join('');
 }
 export function selectNode(nid: number): void {
+  const e = currentElement();
+  if(isBlockElement(e)){
+    const hit = findNodeInBlock(e, nid);
+    if(hit){
+      const changedPart = S.selectedBlockPartIdx !== hit.partIdx || S.selectedBlockJointIdx != null;
+      S.selectedBlockPartIdx = hit.partIdx;
+      S.selectedBlockJointIdx = null;
+      S.selectedNid = (!changedPart && S.selectedNid === nid) ? null : nid;
+      renderElementView();
+      return;
+    }
+  }
   S.selectedNid = (S.selectedNid === nid) ? null : nid;
   renderElementView();
 }
 function applyTool(tag: string): void {
   const e = currentElement();
   if(!e) return;
+  if(isBlockElement(e)){
+    clampBlockSelection(e);
+    const hit = S.selectedNid != null ? findNodeInBlock(e, S.selectedNid) : null;
+    const partIdx = hit ? hit.partIdx : S.selectedBlockPartIdx;
+    const part = e.parts[partIdx];
+    if(!part) return;
+    S.selectedBlockPartIdx = partIdx;
+    S.selectedBlockJointIdx = null;
+    const node = hit ? hit.node : firstLeaf(part.root);
+    applyToolToBlockNode(e, partIdx, node, tag);
+    return;
+  }
   const root = ensureRoot(e);
   const node = (S.selectedNid ? findNode(root, S.selectedNid) : null) || firstLeaf(root);
   applyToolToNode(e, node, tag);
@@ -320,8 +722,27 @@ function applyTool(tag: string): void {
 function applyToolAt(tag: string, nid: number): void {
   const e = currentElement();
   if(!e) return;
+  if(isBlockElement(e)){
+    const hit = findNodeInBlock(e, nid);
+    if(!hit) return;
+    S.selectedBlockPartIdx = hit.partIdx;
+    S.selectedBlockJointIdx = null;
+    applyToolToBlockNode(e, hit.partIdx, hit.node, tag);
+    return;
+  }
   const root = ensureRoot(e);
   applyToolToNode(e, findNode(root, nid) || firstLeaf(root), tag);
+}
+function applyToolToBlockNode(e: WinElement, partIdx: number, node: TreeNode, tag: string): void {
+  if(!isBlockElement(e) || !e.parts[partIdx]) return;
+  const tok = beginChange(e);
+  const selBefore = S.selectedNid;
+  const part = e.parts[partIdx];
+  const tmp = partAsElement(e, part);
+  applyToolToNodeRaw(tmp, node, tag);
+  part.root = tmp.root!;
+  if(!finishChange(e, tok)) S.selectedNid = selBefore;
+  renderElementView();
 }
 // снимок ДО изменения; если элемент стал недопустимым — откат и тост
 function applyToolToNode(e: WinElement, node: TreeNode, tag: string): void {
@@ -492,15 +913,34 @@ export function saveDimension(): void {
   if(val){
     const num = (Number(val.replace(',', '.')) === 0) ? 0 : parseSize(val);   // parseSize() ноль не принимает
     if(isNaN(num)){ showToast(INVALID_ELEMENT_MSG); closeDimSheet(); return; }
-    // общий размер рамы: та же защита от лишней цифры, что и в форме элемента
+    // общий размер рамы или части блока: защита от лишней цифры
+    if(typeof editing === 'object' && 'kind' in editing){
+      const tooBig = sizeLimitError(editing.axis === 'width' ? num : 0, editing.axis === 'height' ? num : 0);
+      if(tooBig){ showToast(tooBig, 4000); closeDimSheet(); return; }
+      const tok = beginChange(e);
+      if(updateBlockPartSize(e, editing.partIdx, editing.axis, num)){
+        const totalTooBig = sizeLimitError(Number(e.width) || 0, Number(e.height) || 0);
+        if(totalTooBig){ restoreSnapshot(e, tok.snap); showToast(totalTooBig, 4000); }
+        else finishChange(e, tok);
+      }else{
+        restoreSnapshot(e, tok.snap);
+      }
+      closeDimSheet();
+      renderElementView();
+      renderCanvas();
+      return;
+    }
     const tooBig = typeof editing === 'string' ? sizeLimitError(editing === 'width' ? num : 0, editing === 'height' ? num : 0) : null;
     if(tooBig){ showToast(tooBig, 4000); closeDimSheet(); return; }
     const tok = beginChange(e);
     const ok = (typeof editing === 'object')
-      ? setNodeSizeSynced(e, editing.nodes, num - (editing.off || 0))
+      ? (editing.partIdx != null
+          ? setBlockNodeSizeSynced(e, editing.partIdx, editing.nodes, num - (editing.off || 0))
+          : setNodeSizeSynced(e, editing.nodes, num - (editing.off || 0)))
       : setElementSize(e, editing, num);
-    if(ok) finishChange(e, tok);
-    else restoreSnapshot(e, tok.snap);
+    if(ok){
+      if(finishChange(e, tok) && typeof editing === 'string') onElementSizeEdited(e);
+    }else restoreSnapshot(e, tok.snap);
   }
   closeDimSheet();
   renderElementView();
@@ -508,6 +948,72 @@ export function saveDimension(): void {
 
 // ===== Запуск: клавиатура и увеличенная зона нажатия размеров =====
 export function initElementView(): void {
+  // выбор поля по отпусканию пальца без сдвига (в т.ч. долгое нажатие в WebView, где click не приходит)
+  const shape = $('elemShape');
+  const tap = createLeafTapRecognizer();
+  const nidOf = (target: EventTarget | null): number | null => {
+    const el = target instanceof Element ? target.closest('[data-nid]') : null;
+    if(!el) return null;
+    const nid = parseInt(el.getAttribute('data-nid') || '', 10);
+    return Number.isFinite(nid) ? nid : null;
+  };
+  shape.addEventListener('pointerdown', ev => {
+    if(ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const nid = nidOf(ev.target);
+    if(nid !== null) tap.down(ev.pointerId, nid, ev.clientX, ev.clientY);
+  });
+  shape.addEventListener('pointermove', ev => {
+    tap.move(ev.pointerId, ev.clientX, ev.clientY);
+  });
+  shape.addEventListener('pointerup', ev => {
+    const nid = tap.up(ev.pointerId, ev.clientX, ev.clientY);
+    if(nid !== null) selectNode(nid);
+  });
+  shape.addEventListener('pointercancel', ev => {
+    tap.cancel(ev.pointerId);
+  });
+  shape.addEventListener('contextmenu', ev => {
+    ev.preventDefault();
+  });
+  shape.addEventListener('click', ev => {
+    const t = ev.target instanceof Element ? ev.target : null;
+    const nodeDimHit = t?.closest('[data-block-node-part]');
+    if(nodeDimHit){
+      const pIdx = parseInt(nodeDimHit.getAttribute('data-block-node-part') || '', 10);
+      const refs = nodeDimHit.getAttribute('data-block-node-refs') || '';
+      const ax = nodeDimHit.getAttribute('data-block-node-axis');
+      const off = parseFloat(nodeDimHit.getAttribute('data-block-node-off') || '0') || 0;
+      if(Number.isFinite(pIdx) && refs && (ax === 'width' || ax === 'height')){
+        editBlockNodeDim(pIdx, refs, ax, off);
+        return;
+      }
+    }
+    const dimHit = t?.closest('[data-block-dim-part]');
+    if(dimHit){
+      const pIdx = parseInt(dimHit.getAttribute('data-block-dim-part') || '', 10);
+      const ax = dimHit.getAttribute('data-block-dim-axis');
+      if(Number.isFinite(pIdx) && (ax === 'width' || ax === 'height')){
+        editBlockPartDim(pIdx, ax);
+        return;
+      }
+    }
+    const jointHit = t?.closest('[data-joint-idx]');
+    if(jointHit){
+      const jIdx = parseInt(jointHit.getAttribute('data-joint-idx') || '', 10);
+      if(Number.isFinite(jIdx)){
+        selectBlockJoint(jIdx);
+        return;
+      }
+    }
+    if(tap.shouldIgnoreClick()) return;
+    const nid = nidOf(ev.target);
+    if(nid !== null){ selectNode(nid); return; }
+    const partHit = t?.closest('[data-part-idx]');
+    if(partHit){
+      const pIdx = parseInt(partHit.getAttribute('data-part-idx') || '', 10);
+      if(Number.isFinite(pIdx)) selectBlockPart(pIdx);
+    }
+  });
   // клавиатура компьютера: цифры, Backspace, Enter (readonly-поле получает keydown)
   $input('dimInput').addEventListener('keydown', ev => {
     if(/^[0-9]$/.test(ev.key)){ dimKey(ev.key); ev.preventDefault(); }

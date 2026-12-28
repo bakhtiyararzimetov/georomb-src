@@ -6,6 +6,7 @@ import { showToast } from '../ui/dom.ts';
 import { OPENINGS } from '../data/profiles.ts';
 import { applySlidingTemplate, ensureRoot, newLeaf, splitNode } from '../model/tree.ts';
 import { nextFreeNumber, saveProjects } from '../storage.ts';
+import { formatLocalDate } from './autoBackup.ts';
 import { rerenderList } from './projects.ts';
 
 const EXAMPLES_FLAG_KEY = 'iwd.examplesSeeded.v1';
@@ -79,7 +80,7 @@ export function addExampleProject(): void {
     showToast('«' + EXAMPLE_PROJECT_NAME + '» уже есть. Сначала удалите его, потом можно добавить новый', 4500);
     return;
   }
-  S.projects.unshift({ id: S.nextId++, number: nextFreeNumber(), date: 'Сегодня', type: 'pvc', name: EXAMPLE_PROJECT_NAME,
+  S.projects.unshift({ id: S.nextId++, number: nextFreeNumber(), date: formatLocalDate(), type: 'pvc', name: EXAMPLE_PROJECT_NAME,
                        phone: '', address: '', description: '', elements: buildExampleElements() });
   saveProjects();
   rerenderList();

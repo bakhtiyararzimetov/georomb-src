@@ -8,7 +8,8 @@ import { elementColorHex } from '../data/colors.ts';
 import { findGlass, glassAlpha } from '../data/glass.ts';
 import { profileFor, sashBand, sashProfile } from '../data/profiles.ts';
 import { computeLayout, insetRect, parseMm } from '../model/layout.ts';
-import { HINGE_T, OPPOSITE_EDGE, edgePoint, handleAnchor, tintHex } from '../render/svg.ts';
+import { computeBlockLayout, isBlockElement } from '../model/block.ts';
+import { OPPOSITE_EDGE, edgePoint, handleAnchor, hingeLayout, tintHex } from '../render/svg.ts';
 import { currentElement, getCurrentProject } from '../storage.ts';
 
 type V3 = [number, number, number];
@@ -232,8 +233,9 @@ function v3dBuild(e: WinElement, project: Project | undefined): Model {
     if(kind === 'tiltturn') v3d.hasTilt = true;
 
     // петли — на раме (не поворачиваются)
-    const ts = op.type === 'Door' ? [HINGE_T[0], 0.5, HINGE_T[1]] : HINGE_T;
-    const len = op.type === 'Door' ? 110 : 60;
+    const edgeLen = (edge === 'left' || edge === 'right') ? r.h : r.w;
+    const c: 2 | 3 = op.type === 'Door' ? 3 : 2;
+    const { ts, len } = hingeLayout(edgeLen, c, op.type === 'Door' ? 110 : 60);
     ts.forEach(tt => {
       const [px, py] = edgePoint(r, edge, tt);
       v3dCyl(base.mesh!, H, px, py, z1 + 2, 7, len, edge === 'left' || edge === 'right', hw);
@@ -253,6 +255,112 @@ function v3dBuildSill(e: WinElement, project: Project | undefined): Model {
   const base: Group = { mesh:v3dMesh(), glass:v3dMesh(), kind:'static' };
   v3dBox(base.mesh!, 22, 0, 0, W, 22, 0, dep, col);
   return { groups:[base], W, H:22, D:dep };
+}
+
+function v3dBuildBlock(e: WinElement, project: Project | undefined): Model {
+  const prof = profileFor(project);
+  const blk = computeBlockLayout(e, prof, { visualGap: true });
+  const W = blk.visualW, H = blk.H;
+  const D = V3D_DEPTH[prof.mat] || 70;
+  const hex = elementColorHex(e, project) || '#ffffff';
+  const col: Col = v3dRgb(hex).concat(V3D_WOOD.has(e.color || '') ? [1, 1] : [1]);
+  const hw: Col = v3dRgb(tintHex('#d9d9d9', hex)).concat(1);
+  const g = findGlass(e.glass), gc = v3dRgb(g.matte ? '#eef2f4' : g.tint);
+  const gA = g.matte ? 0.82 : Math.max(0.16, Math.min(0.5, glassAlpha(g) * 0.9));
+  const glassCol: Col = gc.concat(gA);
+  const groups: Group[] = [];
+  const base: Group = { mesh:v3dMesh(), glass:v3dMesh(), kind:'static' };
+  groups.push(base);
+  v3d.hasTurn = v3d.hasTilt = v3d.hasSlide = false;
+
+  const shift = (r: Rect, ox: number, oy: number): Rect => ({ x: r.x + ox, y: r.y + oy, w: r.w, h: r.h });
+
+  const cellFill = (grp: Group, node: TreeNode, cell: Rect, zf: number) => {
+    const b = prof.bead;
+    v3dBand(grp.mesh!, H, cell, v3dSecBead(b, zf), col);
+    const gi = insetRect(cell, b - 4);
+    if(node.fill === 'panelV' || node.fill === 'panelH'){
+      const p = insetRect(cell, b), vert = node.fill === 'panelV', slat = prof.panelSlat || 100;
+      const dim = vert ? p.w : p.h, n = Math.max(1, Math.ceil((dim - 0.5) / slat));
+      const pc = col.map((v, i) => i < 3 ? v * 0.97 : v);
+      for(let i = 0; i < n; i++){
+        const a = i * slat, w = Math.min(slat, dim - a);
+        const r = vert ? { x:p.x + a, y:p.y, w, h:p.h } : { x:p.x, y:p.y + a, w:p.w, h:w };
+        const sec: Sec = [[0,zf-30],[w,zf-30],[w,zf-20],[w-3,zf-16],[3,zf-16],[0,zf-20]];
+        v3dBar(grp.mesh!, H, r, sec, pc);
+      }
+      return;
+    }
+    [zf - 18, zf - 40].forEach(z => {
+      const P = (x: number, y: number) => v3dW(H, x, y, z);
+      v3dQuad(grp.glass!, P(gi.x, gi.y), P(gi.x + gi.w, gi.y), P(gi.x + gi.w, gi.y + gi.h), P(gi.x, gi.y + gi.h), glassCol);
+    });
+    v3dBand(grp.mesh!, H, gi, [[0, zf-38],[7, zf-38],[7, zf-20],[0, zf-20]], [0.55, 0.57, 0.6, 1]);
+  };
+
+  blk.parts.forEach(pl => {
+    const out = pl.layout, ox = pl.x, oy = pl.y;
+    v3dBand(base.mesh!, H, { x: ox, y: oy, w: pl.w, h: pl.h }, v3dSecFrame(out.frameT, D), col);
+    out.mullions.forEach(mu => {
+      if(mu.w > 0.5 && mu.h > 0.5) v3dBar(base.mesh!, H, shift(mu, ox, oy), v3dSecMullion(Math.min(mu.w, mu.h), 0, D), col);
+    });
+    out.leaves.forEach(l => {
+      const n = l.node, r = shift(l.rect, ox, oy), op = n.opening;
+      if(!op || (op.type === 'FixSliding' && !out.slidingMat)){ cellFill(base, n, r, D - 2); return; }
+      const t = sashBand(prof, op), z0 = D - 26, z1 = D + 10;
+      const kind: GroupKind = op.type === 'Tilt' ? 'tilt' : (op.type === 'TiltTurn' ? 'tiltturn' : 'turn');
+      const edge: Edge = op.type === 'Tilt' ? 'bottom' : (op.hinge as Edge);
+      const piv: V3 = edge === 'left' ? [r.x, 0, z1] : edge === 'right' ? [r.x + r.w, 0, z1] : edge === 'top' ? [0, H - r.y, z1] : [0, H - (r.y + r.h), z1];
+      const grp: Group = { mesh:v3dMesh(), glass:v3dMesh(), kind, edge, pivot:piv, tiltPivot:[0, H - (r.y + r.h), z1] };
+      v3dBand(grp.mesh!, H, r, v3dSecSash(t, z0, z1), col);
+      if(l.inner){
+        l.inner.mullions.forEach(mu => { if(mu.w > 0.5 && mu.h > 0.5) v3dBar(grp.mesh!, H, shift(mu, ox, oy), v3dSecMullion(Math.min(mu.w, mu.h), z0, z1 - 2), col); });
+        l.inner.leaves.forEach(il => cellFill(grp, il.node, shift(il.rect, ox, oy), z1 - 2));
+      }else cellFill(grp, n, insetRect(r, t), z1 - 2);
+
+      const [hx, hy] = handleAnchor(r, edge, t / 2);
+      const opp = OPPOSITE_EDGE[edge];
+      const vertEdge = opp === 'left' || opp === 'right';
+      const m = grp.mesh!;
+      if(op.type === 'Door'){
+        v3dBox(m, H, hx - 16, hy - 120, hx + 16, hy + 110, z1, z1 + 8, hw);
+        const dir = opp === 'left' ? 1 : -1;
+        v3dBox(m, H, Math.min(hx, hx + dir * 140), hy - 60, Math.max(hx, hx + dir * 140), hy - 44, z1 + 30, z1 + 44, hw);
+        v3dBox(m, H, hx - 8, hy - 60, hx + 8, hy - 44, z1 + 8, z1 + 30, hw);
+      }else if(vertEdge){
+        v3dBox(m, H, hx - 16, hy - 40, hx + 16, hy + 40, z1, z1 + 10, hw);
+        v3dBox(m, H, hx - 9, hy - 10, hx + 9, hy + 130, z1 + 14, z1 + 28, hw);
+        v3dBox(m, H, hx - 7, hy - 10, hx + 7, hy + 4, z1 + 10, z1 + 16, hw);
+      }else{
+        v3dBox(m, H, hx - 40, hy - 16, hx + 40, hy + 16, z1, z1 + 10, hw);
+        v3dBox(m, H, hx - 10, hy - 9, hx + 130, hy + 9, z1 + 14, z1 + 28, hw);
+      }
+      groups.push(grp);
+      if(kind === 'tilt') v3d.hasTilt = true; else v3d.hasTurn = true;
+      if(kind === 'tiltturn') v3d.hasTilt = true;
+      const edgeLen = (edge === 'left' || edge === 'right') ? r.h : r.w;
+      const c: 2 | 3 = op.type === 'Door' ? 3 : 2;
+      const { ts, len } = hingeLayout(edgeLen, c, op.type === 'Door' ? 110 : 60);
+      ts.forEach(tt => {
+        const [px, py] = edgePoint(r, edge, tt);
+        v3dCyl(base.mesh!, H, px, py, z1 + 2, 7, len, edge === 'left' || edge === 'right', hw);
+      });
+    });
+    if(e.sill && pl.part.role === 'window'){
+      const ov = 30, dep = Math.max(120, Math.min(400, (parseFloat(String(e.sillWidth)) || 20) * 10));
+      v3dBox(base.mesh!, H, ox - ov, oy + pl.h, ox + pl.w + ov, oy + pl.h + 22, -10, D + dep, col);
+    }
+  });
+
+  // 3D соединители между рамами
+  blk.joints.forEach(j => {
+    if(j.joint.type === 'none' || j.h <= 0) return;
+    const jHex = j.joint.type === 'corner90' ? '#3b82f6' : j.joint.type === 'bay135' ? '#8b5cf6' : '#f59e0b';
+    const jCol: Col = v3dRgb(jHex).concat(1);
+    v3dBox(base.mesh!, H, j.x, j.y, j.x + j.w, j.y + j.h, 2, D - 2, jCol);
+  });
+
+  return { groups, W, H, D };
 }
 
 // ---- матрицы 4×4 (column-major, как в WebGL) ----
@@ -418,7 +526,7 @@ export function open3DView(): void {
   const gl = v3d.gl;
   if(!gl){ showToast('3D не поддерживается на этом устройстве'); scr.classList.remove('open'); return; }
   v3dFree();
-  const model = e.type === 'sill' ? v3dBuildSill(e, project) : v3dBuild(e, project);
+  const model = e.type === 'sill' ? v3dBuildSill(e, project) : isBlockElement(e) ? v3dBuildBlock(e, project) : v3dBuild(e, project);
   if(e.type === 'sill') v3d.hasTurn = v3d.hasTilt = v3d.hasSlide = false;
   v3d.size = Math.max(model.W, model.H) * 1.12;
   v3d.center = [model.W / 2, model.H / 2, model.D / 2];

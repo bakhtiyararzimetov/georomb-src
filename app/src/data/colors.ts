@@ -51,6 +51,18 @@ export function findColor(project: Project | null | undefined, code: string | nu
   return colorsForProject(project).find(c => c.code === code) || null;
 }
 export function colorHex(c: ColorOption): string { return c.hex || c.previewHex || '#ffffff'; }
+/** Подпись цвета профиля: название и код RAL/EURAS или артикул без повторов. */
+export function formatColorLabel(c: ColorOption | null | undefined): string {
+  if(!c) return '';
+  const name = String(c.name || '').trim(), ral = String(c.ral || '').trim();
+  if(!ral || name.includes(ral)) return name;
+  const code = ral.split(',')[0].trim();
+  if(code && name.includes(code)){
+    const rest = ral.slice(code.length).replace(/^[\s,;—-]+/, '').trim();
+    return rest ? name + ', ' + rest : name;
+  }
+  return ral.includes('(') ? name + ' — ' + ral : name + ' (' + ral + ')';
+}
 // цвет профиля для схемы: не выбран — белый; у анодирования HEX нет — берём приближённый previewHex
 export function elementColorHex(e: WinElement | null | undefined, project: Project | null | undefined): string {
   const c = findColor(project, e && e.color);

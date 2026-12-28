@@ -1,9 +1,10 @@
 // Экраны «Расчёт стоимости» (смета проекта) и «Цены» (настройка цен).
 import { S } from '../state.ts';
 import type { Mat, PriceSettings } from '../types.ts';
-import { $, escapeAttr, escapeHtml } from '../ui/dom.ts';
+import { $, $input, escapeAttr, escapeHtml, isOpen, showToast } from '../ui/dom.ts';
+import { openConfirm } from '../ui/dialogs.ts';
 import {
-  ACC_PARTS, PROFILE_PARTS, SILL_WIDTHS, WASTE_MODES, calcProject, fmtMoney, fmtNum, glassShortName, isWasteMode, persistPriceSettings
+  ACC_PARTS, CONNECTOR_PARTS, GLASS_UNIT_MAX_LEN, PROFILE_PARTS, SILL_WIDTHS, WASTE_MODES, calcProject, fmtMoney, fmtNum, glassShortName, isWasteMode, persistPriceSettings, renameGlassUnitInProjects
 } from '../model/pricing.ts';
 import { GLASS_TYPES } from '../data/glass.ts';
 import type { WorkKey } from '../types.ts';
@@ -52,25 +53,34 @@ export function renderPriceEstimate(): void {
       ? `<div><span>Москитная сетка, ${c.g.nets.length} шт · ${fmtNum(c.g.netArea)} м²</span><b>${fmtMoney(c.netCost)}</b></div>` : '';
     const reinfLine = (c.reinfCost > 0)
       ? `<div><span>Армирование, ${fmtNum(c.g.reinfLen)} м</span><b>${fmtMoney(c.reinfCost)}</b></div>` : '';
+    const jointLine = (c.g.jointLen > 0)
+      ? `<div><span>Соединитель, ${fmtNum(c.g.jointLen, 2)} м</span><b>${fmtMoney(c.jointCost)}</b></div>` : '';
     const extraLines = (c.beadCost > 0 ? `<div><span>Штапик, ${fmtNum(c.g.beadLen, 1)} м</span><b>${fmtMoney(c.beadCost)}</b></div>` : '')
       + (c.sealCost > 0 ? `<div><span>Уплотнитель, ${fmtNum(c.g.sealLen, 1)} м</span><b>${fmtMoney(c.sealCost)}</b></div>` : '')
       + (c.colorCost > 0 ? `<div><span>Доплата за ${c.color === 'laminated' ? 'ламинацию' : 'цвет'}</span><b>${fmtMoney(c.colorCost)}</b></div>` : '');
+    const glassLine = c.glassUnitPriced
+      ? `<div><span>Стеклопакет ${escapeHtml(c.glassUnitPriced)}, ${fmtNum(c.g.glassArea)} м²</span><b>${fmtMoney(c.glassCost)}</b></div>`
+      : `<div><span>Стекло, ${fmtNum(c.g.glassArea)} м²</span><b>${fmtMoney(c.glassCost)}</b></div>`;
     const detail = priceOpenRows[i] ? `
         <div class="price-detail">
           ${e.type === 'sill' ? '' : `
           <div><span>Профиль, ${fmtNum(c.g.profileLen)} м</span><b>${fmtMoney(c.profileCost)}</b></div>
+          ${jointLine}
           ${reinfLine}
-          <div><span>Стекло, ${fmtNum(c.g.glassArea)} м²</span><b>${fmtMoney(c.glassCost)}</b></div>
+          ${glassLine}
           ${panelLine}${netLine}${extraLines}
           <div><span>Аксессуары, створок: ${c.g.sashCount}</span><b>${fmtMoney(c.accCost)}</b></div>`}
           ${sillLine}
           <div><span>Цена за 1 шт</span><b>${fmtMoney(c.unit)}</b></div>
         </div>` : '';
+    const typeLabel = e.type === 'sill' ? 'подоконник'
+      : e.type === 'block' ? `блок (${e.parts?.length || 0} ч.)`
+      : (e.type === 'sliding' ? 'раздвижение' : 'створный');
     return `
         <div class="price-row" onclick="togglePriceDetail(${i})">
           <div class="pc-no">${i+1}</div>
           <div class="pc-main">
-            <div class="pc-name">${escapeHtml(e.width)} × ${escapeHtml(e.height)} мм · ${e.type === 'sill' ? 'подоконник' : (e.type === 'sliding' ? 'раздвижение' : 'створный')}${e.sill ? ' · с подоконником' : ''}</div>
+            <div class="pc-name">${escapeHtml(e.width)} × ${escapeHtml(e.height)} мм · ${typeLabel}${e.sill ? ' · с подоконником' : ''}</div>
             <div class="pc-sub">${fmtNum(c.g.area)} м² · × ${c.qty}</div>
           </div>
           <div class="pc-sum">${fmtMoney(c.roundedTotal || 0)}</div>
@@ -134,6 +144,7 @@ export function renderPriceEstimate(): void {
           <div><span class="muted">Общая площадь</span><span>${fmtNum(res.totals.area)} м²</span></div>
           <div><span class="muted">Площадь стекла</span><span>${fmtNum(res.totals.glassArea, 1)} м²</span></div>
           <div><span class="muted">Длина профиля</span><span>${fmtNum(res.totals.profileLen, 1)} м</span></div>
+          ${res.totals.jointLen > 0 ? `<div><span class="muted">Соединитель</span><span>${fmtNum(res.totals.jointLen, 2)} м</span></div>` : ''}
           <div><span class="muted">Подоконник</span><span>${fmtNum(res.totals.sillLen, 2)} м</span></div>
           ${res.totals.netArea > 0 ? `<div><span class="muted">Москитная сетка</span><span>${fmtNum(res.totals.netArea)} м²</span></div>` : ''}
           ${res.totals.reinfLen > 0 ? `<div><span class="muted">Армирование</span><span>${fmtNum(res.totals.reinfLen, 1)} м</span></div>` : ''}
@@ -240,9 +251,17 @@ function renderPriceSetting(s: PriceSettings): void {
         <div class="price-title">${title} ( m )</div>
         ${PROFILE_PARTS.map(([k, label]) => priceField('profile.' + mat + '.' + k, label, s.profile[mat][k])).join('')}
       </div>`;
+  const connBlock = (mat: Mat, title: string) => `
+      <div class="price-group">
+        <div class="price-title">${title} ( m )</div>
+        ${priceHint('Соединительные профили между рамами балконных и угловых блоков.')}
+        ${CONNECTOR_PARTS.map(([k, label]) => priceField('connector.' + mat + '.' + k, label, (s.connector && s.connector[mat] && s.connector[mat][k]) || 0)).join('')}
+      </div>`;
   $('priceSettingBody').innerHTML = `
       ${matBlock('pvc', 'НПВХ Профили')}
       ${matBlock('alu', 'Алюминиевые профили')}
+      ${connBlock('pvc', 'НПВХ Соединители')}
+      ${connBlock('alu', 'Алюминиевые соединители')}
 
       <div class="price-group">
         <div class="price-title">Аксессуары (кол.)</div>
@@ -260,6 +279,13 @@ function renderPriceSetting(s: PriceSettings): void {
         <div class="price-title">Стекло по видам ( m² )</div>
         ${priceHint('Своя цена для тонированного и другого стекла. Пусто — берётся цена «Стекло» выше.')}
         ${GLASS_TYPES.map(g => priceField('glassByType.' + g.code, glassShortName(g.code), (s.glassByType && s.glassByType[g.code]) || 0)).join('')}
+      </div>
+
+      <div class="price-group">
+        <div class="price-title">Стеклопакеты ( m² )</div>
+        ${priceHint('Своя формула и цена за м². Если цена больше 0, она полностью заменяет цену стекла.')}
+        <div id="glassUnitsList">${glassUnitsListHtml(s)}</div>
+        <button type="button" class="btn-block ghost compact" onclick="openGlassUnitForm()">Добавить стеклопакет</button>
       </div>
 
       <div class="price-group">
@@ -329,4 +355,99 @@ export function savePriceSetting(): void {
   persistPriceSettings();
   closePriceSetting();
   renderPriceEstimate();
+}
+
+// --- Стеклопакеты (добавление / изменение / удаление без перерисовки остальных полей цен) ---
+let editingGlassUnitIndex: number | null = null;
+let onGlassUnitSaved: ((name: string) => void) | null = null;
+
+function glassUnitsListHtml(s: PriceSettings): string {
+  const list = s.glassUnits || [];
+  if(!list.length) return `<div class="price-hint-small">Список пуст.</div>`;
+  return `<div class="gu-list">${list.map((u, i) => `
+      <div class="gu-row">
+        <div class="gu-main">
+          <div class="gu-name">${escapeHtml(u.name)}</div>
+          <div class="gu-price">${u.price > 0 ? fmtMoney(u.price) + ' / м²' : 'без своей цены'}</div>
+        </div>
+        <div class="gu-actions">
+          <button type="button" class="btn gu-btn" onclick="openGlassUnitForm(${i})">Изменить</button>
+          <button type="button" class="btn gu-btn danger" onclick="confirmDeleteGlassUnit(${i})">Удалить</button>
+        </div>
+      </div>`).join('')}</div>`;
+}
+export function renderGlassUnitsList(): void {
+  const box = document.getElementById('glassUnitsList');
+  if(box) box.innerHTML = glassUnitsListHtml(S.prices);
+}
+export function openGlassUnitForm(index?: number, onCreated?: (name: string) => void): void {
+  const list = S.prices.glassUnits || [];
+  const u = (typeof index === 'number') ? list[index] : undefined;
+  if(typeof index === 'number' && u){
+    editingGlassUnitIndex = index;
+    $('glassUnitFormTitle').textContent = 'Изменить стеклопакет';
+    $input('glassUnitName').value = u.name;
+    $input('glassUnitPrice').value = u.price > 0 ? String(u.price) : '';
+    onGlassUnitSaved = null;
+  }else{
+    editingGlassUnitIndex = null;
+    $('glassUnitFormTitle').textContent = 'Новый стеклопакет';
+    $input('glassUnitName').value = '';
+    $input('glassUnitPrice').value = '';
+    onGlassUnitSaved = onCreated || null;
+  }
+  $('glassUnitBackdrop').classList.add('open');
+}
+export function closeGlassUnitForm(): void {
+  $('glassUnitBackdrop').classList.remove('open');
+  editingGlassUnitIndex = null;
+  onGlassUnitSaved = null;
+}
+export function saveGlassUnitForm(): void {
+  const name = $input('glassUnitName').value.trim();
+  if(!name){ showToast('Введите название стеклопакета'); return; }
+  if(Array.from(name).length > GLASS_UNIT_MAX_LEN){ showToast('Название — не длиннее 40 символов'); return; }
+  const list = S.prices.glassUnits || [];
+  if(list.some((u, i) => i !== editingGlassUnitIndex && u.name === name)){
+    showToast('Такой стеклопакет уже есть');
+    return;
+  }
+  const pRaw = $input('glassUnitPrice').value.trim();
+  let price = 0;
+  if(pRaw !== ''){
+    const cleaned = pRaw.replace(/[\s\u00a0]/g, '').replace(',', '.');
+    if(!/^-?\d+(\.\d+)?$/.test(cleaned)){ showToast('Недопустимая цена'); return; }
+    const parsed = Number(cleaned);
+    if(!isFinite(parsed)){ showToast('Недопустимая цена'); return; }
+    if(parsed < 0){ showToast('Цена не может быть отрицательной'); return; }
+    price = parsed;
+  }
+  if(editingGlassUnitIndex !== null && list[editingGlassUnitIndex]){
+    const oldName = list[editingGlassUnitIndex].name;
+    list[editingGlassUnitIndex] = { name, price };
+    S.prices.glassUnits = list;
+    if(oldName !== name) renameGlassUnitInProjects(oldName, name);
+  }else{
+    S.prices.glassUnits = [...list, { name, price }];
+  }
+  persistPriceSettings();
+  const cb = onGlassUnitSaved;
+  closeGlassUnitForm();
+  renderGlassUnitsList();
+  if(isOpen('priceEstimateScreen')) renderPriceEstimate();
+  if(cb) cb(name);
+}
+export function confirmDeleteGlassUnit(index: number): void {
+  const u = (S.prices.glassUnits || [])[index];
+  if(!u) return;
+  openConfirm('Удалить стеклопакет «' + u.name + '»?', () => {
+    const cur = S.prices.glassUnits || [];
+    if(!cur[index]) return;
+    cur.splice(index, 1);
+    if(!cur.length) delete S.prices.glassUnits;
+    persistPriceSettings();
+    renderGlassUnitsList();
+    if(isOpen('priceEstimateScreen')) renderPriceEstimate();
+    showToast('Стеклопакет удалён');
+  });
 }

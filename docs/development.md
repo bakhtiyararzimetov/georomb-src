@@ -46,6 +46,7 @@
   - `READ_EXTERNAL_STORAGE` и `WRITE_EXTERNAL_STORAGE` с `android:maxSdkVersion="29"`.
 
   Это нужно для автокопии в «Документы» на Android 10 и ниже. На Android 11+ разрешение не требуется.
+- `AndroidManifest.xml`, `MainActivity`: `android:windowSoftInputMode="adjustResize"` — экран сжимается под клавиатуру, поле ввода остаётся видно.
 - После установки плагина: `cd ~/myapp && npx cap sync android`.
 
 ## Удаление и переустановка

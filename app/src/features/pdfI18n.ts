@@ -18,8 +18,13 @@ const DICT = {
   construction:    ['Конструкция', 'Konstruksiya', 'Конструкция'],
   slidingShort:    ['Раздвижная', 'Surilma', 'Жылма'],
   casementShort:   ['Створная', 'Ochiladigan', 'Ачылуучу'],
+  blockShort:      ['Блок', 'Blok', 'Блок'],
+  typeBlock:       ['Балконный блок', 'Balkon bloki', 'Балкон блогу'],
+  connector:       ['Соединитель', 'Birlashtiruvchi', 'Бириктиргич'],
+  parts:           ['Части блока', 'Blok qismlari', 'Блок бөлүктөрү'],
   area:            ['Площадь', 'Maydon', 'Аянт'],
   glassColor:      ['Цвет окна', 'Oyna rangi', 'Айнектин түсү'],
+  glassUnit:       ['Стеклопакет', 'Steklopaket', 'Айнек пакет'],
   profileColor:    ['Цвет профиля', 'Profil rangi', 'Профилдин түсү'],
   sill:            ['Подоконник', 'Podokonnik', 'Подоконник'],
   sashes:          ['Створки', 'Tabaqalar', 'Канаттар'],
@@ -100,16 +105,23 @@ const ROLE: Record<string, [string, string, string]> = {
   slidFrame:['Рама (раздвижная)', 'Rama (surilma)', 'Рама (жылма)'], slidSash:['Створка (раздвижная)', 'Tabaqa (surilma)', 'Канат (жылма)'],
   bead:['Штапик', 'Shtapik', 'Штапик'], panel:['Панель (планки)', 'Panel (lambri)', 'Панель (ламбри)'],
   sill:['Подоконник', 'Podokonnik', 'Подоконник'], reinf:['Армирование', 'Metall (armatura)', 'Металл (арматура)'],
-  net:['Профиль москитной сетки', 'Setka profili', 'Тор профили']
+  net:['Профиль москитной сетки', 'Setka profili', 'Тор профили'],
+  jointStraight:['Соединитель прямой', 'Toʻgʻri birlashtiruvchi', 'Түз бириктиргич'],
+  joint90:['Соединитель 90°', 'Burchak 90° birlashtiruvchi', 'Бурч 90° бириктиргич'],
+  joint135:['Соединитель 135°', 'Erker 135° birlashtiruvchi', 'Эркер 135° бириктиргич']
 };
 const LINE: Record<string, [string, string, string]> = {
   'Рама':['Рама', 'Rama', 'Рама'], 'Средник':['Средник', 'Impost', 'Импост'],
   'Оконная рама':['Оконная рама', 'Deraza tabaqasi', 'Терезе канаты'], 'Дверной пояс':['Дверной пояс', 'Eshik tabaqasi', 'Эшик канаты'],
   'Раздвижная рама':['Раздвижная рама', 'Surilma rama', 'Жылма рама'], 'Раздвижная лента':['Раздвижная лента', 'Surilma tabaqa', 'Жылма канат'],
+  'Соединитель прямой':['Соединитель прямой', 'Toʻgʻri birlashtiruvchi', 'Түз бириктиргич'],
+  'Соединитель 90°':['Соединитель 90°', 'Burchak 90° birlashtiruvchi', 'Бурч 90° бириктиргич'],
+  'Соединитель 135°':['Соединитель 135°', 'Erker 135° birlashtiruvchi', 'Эркер 135° бириктиргич'],
   'Армирование':['Армирование', 'Metall (armatura)', 'Металл (арматура)'],
   'Поворотная':['Поворотная', 'Buriladigan', 'Бурулма'], 'Поворотно-откидная':['Поворотно-откидная', 'Burilib-qiya', 'Бурулуп-жантайма'],
   'Откидная':['Откидная', 'Qiya', 'Жантайма'], 'Дверь':['Дверь', 'Eshik', 'Эшик'], 'Раздвижной':['Раздвижной', 'Surilma', 'Жылма'],
   'Стекло':['Стекло', 'Oyna', 'Айнек'],
+  'Стеклопакет':['Стеклопакет', 'Steklopaket', 'Айнек пакет'],
   'Штапик':['Штапик', 'Shtapik', 'Штапик'], 'Уплотнитель':['Уплотнитель', 'Zichlagich (rezina)', 'Тыгыздагыч (резина)'],
   'Монтаж':['Монтаж', 'Oʻrnatish', 'Орнотуу'], 'Демонтаж':['Демонтаж', 'Demontaj', 'Демонтаж'],
   'Откосы':['Откосы', 'Otkoslar', 'Откостор'], 'Доставка':['Доставка', 'Yetkazib berish', 'Жеткирүү'], 'Панель':['Панель', 'Panel', 'Панель'], 'Москитная сетка':['Москитная сетка', 'Chivin toʻri', 'Чиркей тору']
@@ -143,6 +155,8 @@ export function pdfLineName(name: string): string {
   const uz = opts.lang === 'uz';
   // «Стекло: Бронзовый» — переводится слово «Стекло», название стекла остаётся
   if(name.startsWith('Стекло: ')) return LINE['Стекло'][IDX[opts.lang]] + name.slice('Стекло'.length);
+  // «Стеклопакет 4-16-4» — переводится слово «Стеклопакет», формула остаётся
+  if(name.startsWith('Стеклопакет ')) return LINE['Стеклопакет'][IDX[opts.lang]] + name.slice('Стеклопакет'.length);
   const extra = /^Доплата: (цветной профиль|ламинация), (.+)$/.exec(name);
   if(extra) return (uz ? 'Qoʻshimcha: ' : 'Кошумча: ')
     + (extra[1] === 'ламинация' ? (uz ? 'laminatsiya' : 'ламинация') : (uz ? 'rangli profil' : 'түстүү профиль')) + ', ' + extra[2];

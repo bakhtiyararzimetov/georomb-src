@@ -9,7 +9,7 @@ import { notifyDataChanged, saveProjects } from '../storage.ts';
 import { openProjectScreen } from './projects.ts';
 import { openElementForm } from './elementForm.ts';
 import {
-  PDF_GREY, PDF_LINE, PDF_M, PDF_PW, pdfCanvasJpeg, pdfFromJpegs, pdfLine, pdfNewPage, pdfState, pdfText, type JpegPage
+  PDF_GREY, PDF_LINE, PDF_M, PDF_PW, openPdfPreview, pdfCanvasJpeg, pdfLine, pdfNewPage, pdfState, pdfText, type JpegPage
 } from './pdf.ts';
 import { showTab } from './navigation.ts';
 
@@ -282,22 +282,22 @@ export async function shareCatalog(): Promise<void> {
   if(pdfState.busy) return;
   pdfState.busy = true;
   showToast('Готовлю PDF…');
-  let blob: Blob | null = null;
+  let jpegs: JpegPage[] | null = null;
   try{
-    blob = new Blob([pdfFromJpegs(await buildCatalogPdfPages())], { type:'application/pdf' });
+    jpegs = await buildCatalogPdfPages();
   }catch(err){
     console.error(err);
   }finally{
     pdfState.busy = false;
   }
-  if(!blob){ await shareCatalogText(); return; }      // PDF не собрался — текстом
-  try{
-    const how = await deliverFile(blob, 'Каталог цветов.pdf', 'Каталог цветов');
-    if(how === 'download') showToast('Файл сохранён: Каталог цветов.pdf');
-  }catch(err){
-    console.error(err);
-    await shareCatalogText();
-  }
+  if(!jpegs){ await shareCatalogText(); return; }      // PDF не собрался — текстом
+  openPdfPreview({
+    jpegs,
+    fileName: 'Каталог цветов.pdf',
+    title: 'Каталог цветов',
+    downloadToast: 'Файл сохранён: Каталог цветов.pdf',
+    onShareError: () => { void shareCatalogText(); }
+  });
 }
 export function setCatalogMat(mat: string): void {
   catalogMat = (mat === 'alu') ? 'alu' : 'pvc';

@@ -19,6 +19,17 @@ export interface BackupFs {
 const z = (x: number) => String(x).padStart(2, '0');
 const dayKey = (d: Date) => d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate());
 
+/** Местная дата в формате ДД.ММ.ГГГГ. */
+export function formatLocalDate(d: Date = new Date()): string {
+  return z(d.getDate()) + '.' + z(d.getMonth() + 1) + '.' + d.getFullYear();
+}
+
+/** Дата проекта для PDF: вместо пустой или «Сегодня» — текущая местная дата. */
+export function pdfProjectDate(date: string | null | undefined, now: Date = new Date()): string {
+  const t = (date || '').trim();
+  return (!t || t.toLowerCase() === 'сегодня') ? formatLocalDate(now) : t;
+}
+
 /** georomb-backup-YYYY-MM-DD-<метка>.json — одна копия на день (по местному времени). */
 export function backupFileName(d: Date, tag: string): string {
   return 'georomb-backup-' + dayKey(d) + '-' + tag + '.json';
@@ -48,9 +59,24 @@ export interface AutoBackupOptions {
 /**
  * Отпечаток проекта для поиска повторов при восстановлении: без id, номеров и nid —
  * они меняются при каждом импорте, а содержимое (имя, дата, размеры, деления) — нет.
+ * Ключи сортируются, чтобы порядок полей при создании и при импорте не создавал дубли.
  */
+function canonicalizeForFingerprint(v: unknown, key?: string): unknown {
+  // старые копии без даты раньше получали 'Сегодня', а теперь '' — считаем их одной датой
+  if(key === 'date' && typeof v === 'string' && v.trim().toLowerCase() === 'сегодня') return '';
+  if(Array.isArray(v)) return v.map(item => canonicalizeForFingerprint(item));
+  if(v && typeof v === 'object'){
+    const src = v as Record<string, unknown>, out: Record<string, unknown> = {};
+    for(const k of Object.keys(src).sort()){
+      if(k === 'id' || k === 'number' || k === 'nid' || k === 'history' || k === 'redo') continue;
+      if(src[k] !== undefined) out[k] = canonicalizeForFingerprint(src[k], k);
+    }
+    return out;
+  }
+  return v;
+}
 export function projectFingerprint(p: unknown): string {
-  return JSON.stringify(p, (k, v) => (k === 'id' || k === 'number' || k === 'nid' || k === 'history' || k === 'redo') ? undefined : v);
+  return JSON.stringify(canonicalizeForFingerprint(p));
 }
 
 export function createAutoBackup(o: AutoBackupOptions): { schedule(): void; flush(): Promise<boolean> } {

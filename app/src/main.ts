@@ -7,6 +7,7 @@ import { closeColorPicker, closeConfirm, closeSummary, openColorPicker, openGlas
          updateColorSwatch, updateGlassSwatch } from './ui/dialogs.ts';
 import * as projects from './features/projects.ts';
 import * as elementForm from './features/elementForm.ts';
+import * as templates from './features/templates.ts';
 import * as elementView from './features/elementView.ts';
 import * as view3d from './features/view3d.ts';
 import * as catalog from './features/catalog.ts';
@@ -19,7 +20,8 @@ import * as navigation from './features/navigation.ts';
 import * as about from './features/about.ts';
 import * as license from './features/license.ts';
 import { addExampleProject, seedExamplesOnce } from './features/examples.ts';
-import { shareProjectPdf } from './features/pdf.ts';
+import { closePdfPreview, sharePreviewedPdf, shareProjectPdf, zoomPdfPreview } from './features/pdf.ts';
+import { initFormKeyboard } from './ui/formKeyboard.ts';
 import * as glassList from './features/glassList.ts';
 import * as pdfI18n from './features/pdfI18n.ts';
 
@@ -36,7 +38,7 @@ const handlers = {
   closeProjectScreen: projects.closeProjectScreen, toggleProjectMenu: projects.toggleProjectMenu, closeProjectMenu: projects.closeProjectMenu,
   startEditProject: projects.startEditProject, copyCurrentProject: projects.copyCurrentProject,
   confirmDeleteCurrentProject: projects.confirmDeleteCurrentProject, openProjectSummary: projects.openProjectSummary,
-  shareProjectPdf, addExampleProject,
+  shareProjectPdf, closePdfPreview, sharePreviewedPdf, zoomPdfPreview, addExampleProject,
   // форма и меню элемента
   openElementForm: elementForm.openElementForm, closeElementForm: elementForm.closeElementForm, addElementItem: elementForm.addElementItem,
   toggleSillLenRow: elementForm.toggleSillLenRow, updateSillLenPlaceholder: elementForm.updateSillLenPlaceholder,
@@ -46,12 +48,26 @@ const handlers = {
   saveEditElement: elementForm.saveEditElement, confirmDeleteCurrentElement: elementForm.confirmDeleteCurrentElement,
   clearCurrentElement: elementForm.clearCurrentElement, copyCurrentElement: elementForm.copyCurrentElement,
   openElementSummary: elementForm.openElementSummary,
+  openGlassUnitPicker: elementForm.openGlassUnitPicker, pickGlassUnit: elementForm.pickGlassUnit,
+  // готовые схемы окон
+  openTemplateScreen: templates.openTemplateScreen, closeTemplateScreen: templates.closeTemplateScreen,
+  openManualFromTemplates: templates.openManualFromTemplates, closeTemplateSizeBar: templates.closeTemplateSizeBar,
+  removeTemplateElement: templates.removeTemplateElement, openSaveAsTemplate: templates.openSaveAsTemplate,
+  closeTemplateNameDialog: templates.closeTemplateNameDialog, saveTemplateNameDialog: templates.saveTemplateNameDialog,
+  closeMineMenu: templates.closeMineMenu, mineMenuAction: templates.mineMenuAction, mineMenuBackdropClick: templates.mineMenuBackdropClick,
   // экран элемента
   openElementView: elementView.openElementView, closeElementView: elementView.closeElementView, stepElement: elementView.stepElement,
   undoElement: elementView.undoElement, redoElement: elementView.redoElement, clearElementScheme: elementView.clearElementScheme,
   selectNode: elementView.selectNode, startToolDrag: elementView.startToolDrag, dimKey: elementView.dimKey,
   editNodeDim: elementView.editNodeDim, editDimension: elementView.editDimension,
   closeDimSheet: elementView.closeDimSheet, saveDimension: elementView.saveDimension,
+  // редактор блоков
+  selectBlockPart: elementView.selectBlockPart, selectBlockJoint: elementView.selectBlockJoint,
+  changeBlockJoint: elementView.changeBlockJoint, flipBlockPartAlign: elementView.flipBlockPartAlign,
+  addBlockPartAction: elementView.addBlockPartAction, removeBlockPartAction: elementView.removeBlockPartAction,
+  toggleBlockSummary: elementView.toggleBlockSummary, editBlockPartDim: elementView.editBlockPartDim,
+  editBlockNodeDim: elementView.editBlockNodeDim, toggleBlockAddMenu: elementView.toggleBlockAddMenu,
+  attachFrameAction: elementView.attachFrameAction,
   // 3D
   open3DView: view3d.open3DView, close3DView: view3d.close3DView, v3dResetView: view3d.v3dResetView, v3dToggle: view3d.v3dToggle,
   // каталог и настройки цветов
@@ -79,6 +95,8 @@ const handlers = {
   toggleEstimateWork: priceScreens.toggleEstimateWork, setEstimateDiscount: priceScreens.setEstimateDiscount,
   setEstimateDiscountMode: priceScreens.setEstimateDiscountMode, setEstimateAdvance: priceScreens.setEstimateAdvance,
   openPriceSetting: priceScreens.openPriceSetting, closePriceSetting: priceScreens.closePriceSetting, savePriceSetting: priceScreens.savePriceSetting,
+  openGlassUnitForm: priceScreens.openGlassUnitForm, closeGlassUnitForm: priceScreens.closeGlassUnitForm,
+  saveGlassUnitForm: priceScreens.saveGlassUnitForm, confirmDeleteGlassUnit: priceScreens.confirmDeleteGlassUnit,
   // резервная копия
   openExportPicker: backup.openExportPicker, closeExportPicker: backup.closeExportPicker, toggleExportSelect: backup.toggleExportSelect,
   exportPickToggleAll: backup.exportPickToggleAll, confirmExportSelected: backup.confirmExportSelected,
@@ -111,7 +129,9 @@ function init(): void {
   projects.render();
 
   about.initAbout();
+  initFormKeyboard();
   elementView.initElementView();
+  templates.initTemplates();
   catalog.initCatalogLongPress();
   menus.initLongPressMenus();
   navigation.initHardwareBack();

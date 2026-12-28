@@ -3,6 +3,7 @@ import type { Project } from '../types.ts';
 import { $, $select, escapeHtml } from './dom.ts';
 import { colorHex, colorsForProject, findColor, pickableColors } from '../data/colors.ts';
 import { GLASS_TYPES, findGlass, glassSwatchCss } from '../data/glass.ts';
+import { S } from '../state.ts';
 import { getCurrentProject } from '../storage.ts';
 
 // ===== Подтверждение =====
@@ -83,9 +84,27 @@ export function updateGlassSwatch(selectId: string, swatchId: string): void {
   sw.title = g.desc;
 }
 
+// ===== Стеклопакеты =====
+export function fillGlassUnitSelect(selectId: string, selectedName?: string | null): void {
+  const sel = $select(selectId);
+  const units = (S.prices && Array.isArray(S.prices.glassUnits)) ? S.prices.glassUnits : [];
+  const val = (selectedName || '').trim();
+  const hasSelected = !!val && units.some(u => u.name === val);
+  const opts: string[] = [`<option value="">Не указан</option>`];
+  units.forEach(u => {
+    opts.push(`<option value="${escapeHtml(u.name)}">${escapeHtml(u.name)}</option>`);
+  });
+  if(val && !hasSelected){
+    opts.push(`<option value="${escapeHtml(val)}">${escapeHtml(val)}</option>`);
+  }
+  sel.disabled = false;
+  sel.innerHTML = opts.join('');
+  sel.value = val;
+}
+
 // ===== Шторка со списком (общая для рамы и стекла) =====
 let colorPickTarget: { selectId: string; swatchId: string } | null = null;
-function openPickList(title: string, html: string): void {
+export function openPickList(title: string, html: string): void {
   $('colorPickTitle').textContent = title;
   $('colorPickList').innerHTML = html;
   $('colorPickBackdrop').classList.add('open');

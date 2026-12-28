@@ -2,11 +2,14 @@
 // поэтому старые бэкапы импортируются, а новые открываются старой версией приложения.
 // Импортируемому файлу не доверяем: каждое поле проверяется и пересобирается.
 import { S } from '../state.ts';
-import type { Divider, OpeningType, PriceSettings, Project, TreeNode, WinElement, Edge, WorkKey } from '../types.ts';
+import type { BlockJoint, BlockPart, Divider, GlassUnit, OpeningType, PriceSettings, Project, TreeNode, WinElement, Edge, WorkKey } from '../types.ts';
 import { $, $input, escapeHtml, showToast } from '../ui/dom.ts';
 import { GLASS_TYPES } from '../data/glass.ts';
+import { COLOR_OPTIONS } from '../data/colors.ts';
 import { SLIDING_TEMPLATES } from '../data/profiles.ts';
-import { PRICE_DEFAULTS, SILL_WIDTHS, calcElement, clonePriceDefaults, isWasteMode, persistPriceSettings } from '../model/pricing.ts';
+import { ACTIVE_JOINT_TYPES, MAX_BLOCK_PARTS, MIN_BLOCK_PARTS, isJointType, syncBlockBounds } from '../model/block.ts';
+import { importMyTemplates, listMyTemplates } from '../model/templateStore.ts';
+import { GLASS_UNIT_MAX_LEN, PRICE_DEFAULTS, SILL_WIDTHS, calcElement, clonePriceDefaults, isWasteMode, persistPriceSettings } from '../model/pricing.ts';
 import { deliverFile, deliverFiles, safeFileName } from '../platform/share.ts';
 import { onDataChanged, saveProjects, withoutHistory } from '../storage.ts';
 import { nativePlugins } from '../platform/capacitor.ts';
@@ -22,13 +25,15 @@ import { cuttingSettingsAreUntouched, normalizeCuttingSettings, saveCuttingSetti
 const BACKUP_FORMAT = 'window-projects-backup';
 
 // ids — необязательный список проектов; без него — все
-function buildBackup(ids?: number[]) {
+export function buildBackup(ids?: number[]) {
   const src = Array.isArray(ids) ? S.projects.filter(p => ids.includes(p.id)) : S.projects;
   const clean = JSON.parse(JSON.stringify(src, withoutHistory)) as Project[];
+  const myTpls = Array.isArray(ids) ? [] : listMyTemplates();
   return { format:BACKUP_FORMAT, version:1, exportedAt:new Date().toISOString(), projects:clean, priceSettings:S.prices,
            catalogOff:[...S.catalogOff],
            warehouse:{ kerfThickness:wh.matcher.kerfThickness, remnants:S.warehouseRemnants },
            cuttingSettings:S.cutting,
+           ...(myTpls.length ? { templates:myTpls } : {}),
            // только в полной копии (автокопия, «все проекты»): выборочный экспорт отправляют клиентам и коллегам.
            // Код привязан к ID устройства, после переустановки ID тот же (license.ts)
            ...(Array.isArray(ids) ? {} : { licenseCode:storedLicenseCode() }) };
@@ -290,7 +295,7 @@ function cleanNode(n: unknown, depth: number, counter: { n: number }): TreeNode 
 function cleanElement(e: unknown, project: Project): WinElement | null {
   const src = e as Raw | null;
   if(!src || typeof src !== 'object') return null;
-  const type = (src.type === 'sliding' || src.type === 'casement' || src.type === 'sill') ? src.type : null;
+  const type = (src.type === 'sliding' || src.type === 'casement' || src.type === 'sill' || src.type === 'block') ? src.type : null;
   const width = safeNum(src.width, 1, 100000), height = safeNum(src.height, 1, 100000), qty = safeNum(src.qty, 0.001, 100000);
   if(!type || width === null || height === null || qty === null) return null;
   const el: WinElement = { id: S.nextElemId++, type, width, height, qty, color: null, history: [], redo: [] };
@@ -298,6 +303,10 @@ function cleanElement(e: unknown, project: Project): WinElement | null {
   if(col && /^[A-Za-z0-9_-]+$/.test(col)) el.color = col;     // код каталога (ral9016, oak_golden…)
   const gl = safeText(src.glass, 20);
   if(gl && GLASS_TYPES.some(g => g.code === gl)) el.glass = gl;
+  if(typeof src.glassUnit === 'string' && type !== 'sill'){
+    const gu = safeText(src.glassUnit, GLASS_UNIT_MAX_LEN);
+    if(gu) el.glassUnit = gu;
+  }
   if(typeof src.slidingTemplate === 'string' && SLIDING_TEMPLATES[src.slidingTemplate]) el.slidingTemplate = src.slidingTemplate;
   if(src.net === true) el.net = true;
   // подоконник под окном (длина в метрах, ширина полки в см)
@@ -306,7 +315,41 @@ function cleanElement(e: unknown, project: Project): WinElement | null {
     if(len !== null){ el.sill = true; el.sillLen = len; el.sillWidth = (w !== null && SILL_WIDTHS.includes(w)) ? w : 20; }
   }
   try{
-    if(src.root) el.root = cleanNode(src.root, 0, { n:0 });
+    if(type === 'block'){
+      if(!Array.isArray(src.parts) || src.parts.length < MIN_BLOCK_PARTS || src.parts.length > MAX_BLOCK_PARTS) return null;
+      const counter = { n: 0 };
+      const cleanParts: BlockPart[] = [];
+      for(let i = 0; i < src.parts.length; i++){
+        const rp = src.parts[i] as Raw | null;
+        if(!rp || typeof rp !== 'object') return null;
+        const pw = safeNum(rp.width, 1, 100000), ph = safeNum(rp.height, 1, 100000);
+        if(pw === null || ph === null) return null;
+        const root = rp.root ? cleanNode(rp.root, 0, counter) : { nid: S.nextNodeId++, kind: 'leaf' as const, fill: 'glass' as const, opening: null };
+        cleanParts.push({
+          id: safeText(rp.id, 30, 'p_' + i),
+          label: safeText(rp.label, 40, rp.role === 'door' ? 'Дверь' : 'Окно'),
+          role: rp.role === 'door' ? 'door' : 'window',
+          type: rp.type === 'sliding' ? 'sliding' : 'casement',
+          width: Math.round(pw),
+          height: Math.round(ph),
+          align: rp.align === 'bottom' ? 'bottom' : 'top',
+          root
+        });
+      }
+      const rawJoints = Array.isArray(src.joints) ? src.joints : [];
+      const cleanJoints: BlockJoint[] = [];
+      for(let i = 0; i < cleanParts.length - 1; i++){
+        const rj = rawJoints[i] as Raw | null | undefined;
+        cleanJoints.push({ type: rj && isJointType(rj.type) ? rj.type : 'straight' });
+      }
+      el.parts = cleanParts;
+      el.joints = cleanJoints;
+      const bt = safeText(src.blockTemplate, 40);
+      if(bt && /^[A-Za-z0-9_-]+$/.test(bt)) el.blockTemplate = bt;
+      syncBlockBounds(el);
+    }else if(src.root){
+      el.root = cleanNode(src.root, 0, { n:0 });
+    }
     calcElement(el, project);                 // расчёт должен пройти без ошибок — иначе элемент не берём
   }catch{ return null; }
   return el;
@@ -318,6 +361,7 @@ function cleanPrices(src: unknown): PriceSettings {
   const n = (v: unknown) => { const x = Number(v); return (isFinite(x) && x >= 0 && x <= 1e9) ? x : 0; };
   (['pvc','alu'] as const).forEach(m => {
     (Object.keys(out.profile[m]) as (keyof PriceSettings['profile']['pvc'])[]).forEach(k => { out.profile[m][k] = n(s.profile && s.profile[m] && s.profile[m][k]); });
+    ACTIVE_JOINT_TYPES.forEach(k => { out.connector[m][k] = n(s.connector && s.connector[m] && s.connector[m][k]); });
   });
   (Object.keys(out.accessory) as (keyof PriceSettings['accessory'])[]).forEach(k => { out.accessory[k] = n(s.accessory && s.accessory[k]); });
   (['pvc','alu'] as const).forEach(k => { out.panel[k] = n(s.panel && s.panel[k]); });
@@ -334,6 +378,21 @@ function cleanPrices(src: unknown): PriceSettings {
   out.decimals = Math.min(4, Math.floor(n(s.decimals)));
   if(s.glassByType && typeof s.glassByType === 'object')
     GLASS_TYPES.forEach(g => { const v = n((s.glassByType as Record<string, unknown>)[g.code]); if(v > 0) out.glassByType[g.code] = v; });
+  if(Array.isArray(s.glassUnits)){
+    const units: GlassUnit[] = [];
+    const seen = new Set<string>();
+    for(const item of (s.glassUnits as unknown[]).slice(0, 200)){
+      if(!item || typeof item !== 'object') continue;
+      const r = item as Raw;
+      if(typeof r.name !== 'string') continue;
+      const name = safeText(r.name, GLASS_UNIT_MAX_LEN);
+      if(!name || seen.has(name)) continue;
+      seen.add(name);
+      const price = (typeof r.price === 'number' || typeof r.price === 'string') ? n(r.price) : 0;
+      units.push({ name, price });
+    }
+    if(units.length) out.glassUnits = units;
+  }
   out.bead = n(s.bead);
   out.seal = n(s.seal);
   if(s.colorPct && typeof s.colorPct === 'object'){
@@ -362,8 +421,10 @@ function cleanEstimateFields(src: Raw, project: Project): void {
 }
 function pricesAreUntouched(): boolean {
   const s = S.prices, zero = (o: object) => Object.values(o).every(v => !v);
-  return zero(s.profile.pvc) && zero(s.profile.alu) && zero(s.accessory) && zero(s.panel) && !s.glass && !s.tax
-      && !s.reinf && !s.net && zero(s.glassByType) && !s.bead && !s.seal && zero(s.colorPct) && zero(s.works);
+  return zero(s.profile.pvc) && zero(s.profile.alu)
+      && (!s.connector || (zero(s.connector.pvc) && zero(s.connector.alu)))
+      && zero(s.accessory) && zero(s.panel) && !s.glass && !s.tax
+      && !s.reinf && !s.net && zero(s.glassByType) && !(s.glassUnits && s.glassUnits.length) && !s.bead && !s.seal && zero(s.colorPct) && zero(s.works);
 }
 
 export function importProjects(): void { $input('importFile').click(); }
@@ -429,7 +490,7 @@ async function importBackupData(text: string): Promise<ImportResult> {
       const project: Project = {
         id: S.nextId++, number,
         name: safeText(src.name, 200, 'Проект ' + number),
-        date: safeText(src.date, 40, 'Сегодня'),
+        date: safeText(src.date, 40, ''),
         type: (src.type === 'alu') ? 'alu' : 'pvc',
         phone: safeText(src.phone, 60), address: safeText(src.address, 200), description: safeText(src.description, 1000),
         elements: []
@@ -438,6 +499,10 @@ async function importBackupData(text: string): Promise<ImportResult> {
       if(dc) project.defaultColor = dc;
       const dg = safeText(src.defaultGlass, 40);
       if(dg && GLASS_TYPES.some(g => g.code === dg)) project.defaultGlass = dg;
+      if(typeof src.defaultGlassUnit === 'string'){
+        const dgu = safeText(src.defaultGlassUnit, GLASS_UNIT_MAX_LEN);
+        if(dgu) project.defaultGlassUnit = dgu;
+      }
       cleanEstimateFields(src, project);
       (Array.isArray(src.elements) ? src.elements.slice(0, IMPORT_MAX_ELEMENTS) : []).forEach(e => {
         const el = cleanElement(e, project);
@@ -493,6 +558,18 @@ async function importBackupData(text: string): Promise<ImportResult> {
       S.cutting = normalizeCuttingSettings(data.cuttingSettings);
       saveCuttingSettings(S.cutting);
       notes.push('Настройки раскроя загружены.');
+    }
+    // свои заготовки окон — проверяем тем же cleanElement, без повторов
+    if(Array.isArray(data.templates)){
+      const tmpProj: Project = { id: 0, name: '', date: '', type: 'pvc', elements: [] };
+      const tr = importMyTemplates(data.templates, rawEl => {
+        const src = rawEl as Raw | null;
+        if(!src || typeof src !== 'object' || src.type === 'sill') return null;
+        const col = typeof src.color === 'string' ? src.color : '';
+        tmpProj.type = (col && COLOR_OPTIONS.alu.some(c => c.code === col) && !COLOR_OPTIONS.pvc.some(c => c.code === col)) ? 'alu' : 'pvc';
+        return cleanElement(src, tmpProj);
+      });
+      if(tr.added > 0) notes.push('Заготовок загружено: ' + tr.added + '.');
     }
     rerenderList();
     if(await adoptBackupCode(data.licenseCode)) notes.push('Активация восстановлена.');

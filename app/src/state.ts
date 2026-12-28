@@ -12,6 +12,9 @@ export const S = {
   currentProjectId: null as number | null,
   currentElementIndex: 0,
   selectedNid: null as number | null,
+  selectedBlockPartIdx: 0,
+  selectedBlockJointIdx: null as number | null,
+  blockSummaryOpen: false,
   editingElementId: null as number | null,   // элемент, редактируемый через форму (null — форма добавляет новый)
   dimEditing: null as DimEditing | null,
 

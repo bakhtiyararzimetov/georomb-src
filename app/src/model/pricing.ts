@@ -1,14 +1,54 @@
 // Расчёт стоимости (порт PriceSettingActivity + PriceEstimateActivity старого проекта).
 import { DEFAULT_QTY, DEFAULT_SILL_DEPTH, DEFAULT_UNIT_LENGTH, S } from '../state.ts';
-import { notifyDataChanged } from '../storage.ts';
-import type { Mat, PriceSettings, Project, Rect, SubLayout, TreeNode, WasteMode, WinElement } from '../types.ts';
+import { notifyDataChanged, saveProjects } from '../storage.ts';
+import type { ActiveJointType, GlassUnit, Mat, PriceSettings, Project, Rect, SubLayout, TreeNode, WasteMode, WinElement } from '../types.ts';
 import { findColor, projectMat } from '../data/colors.ts';
 import { NET_OVERLAP, REINF_MULLION_OFFSET, profileFor, sashInset, sashOverhang, sashProfile } from '../data/profiles.ts';
 import { GLASS_TYPES, findGlass, glassShortName } from '../data/glass.ts';
 import { computeLayout, insetRect, layoutNode, parseMm } from './layout.ts';
+import { ACTIVE_JOINT_TYPES, JOINT_META, isBlockElement, jointLengthMm, partAsElement, syncBlockBounds } from './block.ts';
 import { cutOptimize } from './cutOptimizer.ts';
+import { renameGlassUnitInHistory } from './history.ts';
 
 export const PRICE_STORAGE_KEY = 'iwd.priceSettings.v2';
+export const GLASS_UNIT_MAX_LEN = 40;
+
+/** Нормализация списка стеклопакетов: строка 1..40 символов (с учётом регистра/пробелов без дублей), цена >= 0. */
+export function normalizeGlassUnits(raw: unknown): GlassUnit[] {
+  if(!Array.isArray(raw)) return [];
+  const out: GlassUnit[] = [];
+  const seen = new Set<string>();
+  for(const item of raw){
+    if(!item || typeof item !== 'object') continue;
+    const r = item as { name?: unknown; price?: unknown };
+    if(typeof r.name !== 'string') continue;
+    const name = r.name.trim();
+    if(!name || Array.from(name).length > GLASS_UNIT_MAX_LEN || seen.has(name)) continue;
+    seen.add(name);
+    const p = Number(r.price);
+    const price = (isFinite(p) && p > 0) ? p : 0;
+    out.push({ name, price });
+  }
+  return out;
+}
+export function findGlassUnit(name: string | null | undefined, ps: PriceSettings = S.prices): GlassUnit | undefined {
+  if(!name || !ps || !Array.isArray(ps.glassUnits)) return undefined;
+  return ps.glassUnits.find(u => u.name === name);
+}
+/** Переименование стеклопакета во всех проектах и в значении по умолчанию проекта. */
+export function renameGlassUnitInProjects(oldName: string, newName: string): boolean {
+  if(!oldName || !newName || oldName === newName) return false;
+  let changed = false;
+  S.projects.forEach(p => {
+    if(p.defaultGlassUnit === oldName){ p.defaultGlassUnit = newName; changed = true; }
+    (p.elements || []).forEach(e => {
+      if(e.glassUnit === oldName){ e.glassUnit = newName; changed = true; }
+      renameGlassUnitInHistory(e, oldName, newName);
+    });
+  });
+  if(changed) saveProjects();
+  return changed;
+}
 
 // ширины полки подоконника, см — у каждой своя цена за метр
 export const SILL_WIDTHS = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
@@ -18,6 +58,10 @@ export const PRICE_DEFAULTS: PriceSettings = {
   profile: {                                   // за погонный метр
     pvc: { frame:0, mullion:0, wSash:0, dSash:0, slidFrame:0, slidSash:0 },
     alu: { frame:0, mullion:0, wSash:0, dSash:0, slidFrame:0, slidSash:0 }
+  },
+  connector: {                                 // соединители блоков, за погонный метр
+    pvc: { straight:0, corner90:0, bay135:0 },
+    alu: { straight:0, corner90:0, bay135:0 }
   },
   accessory: { Turn:0, TiltTurn:0, Tilt:0, Door:0, Sliding:0 }, // за створку
   glass: 0,                                    // за м²
@@ -48,6 +92,11 @@ export const PROFILE_PARTS: [ProfileKey, string][] = [
   ['slidFrame', 'Раздвижная рама'],
   ['slidSash',  'Раздвижная лента']
 ];
+export const CONNECTOR_PARTS: [ActiveJointType, string][] = [
+  ['straight', 'Прямой соединитель (180°)'],
+  ['corner90', 'Угловой соединитель (90°)'],
+  ['bay135',   'Эркерный соединитель (135°)']
+];
 export const ACC_PARTS: [AccKey, string][] = [
   ['Turn',     'Поворотная'],
   ['TiltTurn', 'Поворотно-откидная'],
@@ -75,7 +124,10 @@ export function loadPriceSettings(): PriceSettings {
     const raw = localStorage.getItem(PRICE_STORAGE_KEY);
     if(raw){
       const s = JSON.parse(raw) as Partial<PriceSettings> & { sill?: number | Record<number, number> };
-      (['pvc','alu'] as Mat[]).forEach(m => Object.assign(base.profile[m], (s.profile && s.profile[m]) || {}));
+      (['pvc','alu'] as Mat[]).forEach(m => {
+        Object.assign(base.profile[m], (s.profile && s.profile[m]) || {});
+        Object.assign(base.connector[m], (s.connector && s.connector[m]) || {});
+      });
       Object.assign(base.accessory, s.accessory || {});
       Object.assign(base.panel,     s.panel     || {});
       if(s.glass    != null) base.glass    = s.glass;
@@ -94,6 +146,10 @@ export function loadPriceSettings(): PriceSettings {
       if(s.currency)         base.currency = s.currency;
       if(s.decimals != null) base.decimals = s.decimals;
       if(s.glassByType && typeof s.glassByType === 'object') Object.assign(base.glassByType, s.glassByType);
+      if(s.glassUnits !== undefined){
+        const gu = normalizeGlassUnits(s.glassUnits);
+        if(gu.length) base.glassUnits = gu;
+      }
       if(s.bead != null) base.bead = Number(s.bead) || 0;
       if(s.seal != null) base.seal = Number(s.seal) || 0;
       if(s.colorPct && typeof s.colorPct === 'object') Object.assign(base.colorPct, s.colorPct);
@@ -106,6 +162,9 @@ export function loadPriceSettings(): PriceSettings {
   GLASS_TYPES.forEach(g => { const v = nn(base.glassByType[g.code]); if(v) gbt[g.code] = v; });
   base.glassByType = gbt;
   base.bead = nn(base.bead); base.seal = nn(base.seal);
+  (['pvc','alu'] as Mat[]).forEach(m => {
+    ACTIVE_JOINT_TYPES.forEach(k => { base.connector[m][k] = nn(base.connector[m][k]); });
+  });
   base.colorPct = { colored: Math.min(100, nn(base.colorPct.colored)), laminated: Math.min(100, nn(base.colorPct.laminated)) };
   (Object.keys(base.works) as (keyof PriceSettings['works'])[]).forEach(k => { base.works[k] = nn(base.works[k]); });
   return base;
@@ -138,11 +197,16 @@ export function fmtSummaryMoney(v: number): string {
   return n.toLocaleString('en-US', { minimumFractionDigits:0, maximumFractionDigits:d }) + ' ( ' + S.prices.currency + ' )';
 }
 
-export type PieceRole = 'frame' | 'mullion' | 'wSash' | 'dSash' | 'slidFrame' | 'slidSash' | 'bead' | 'panel' | 'reinf' | 'net';
+export type PieceRole =
+  | 'frame' | 'mullion' | 'wSash' | 'dSash' | 'slidFrame' | 'slidSash'
+  | 'jointStraight' | 'joint90' | 'joint135'
+  | 'bead' | 'panel' | 'reinf' | 'net';
 /** Прямоугольная деталь (стекло, сетка), мм. */
 export interface Pane { w: number; h: number; }
 export interface Geometry {
   W: number; H: number; area: number; frameLen: number; mullionLen: number; sashWinLen: number; sashDoorLen: number;
+  jointLen: number;
+  jointsByType: Partial<Record<ActiveJointType, number>>;
   glassArea: number; panelArea: number; sashCount: number; acc: Partial<Record<AccKey, number>>;
   sillLen: number; sillWidth: number; profileLen: number;
   len: Partial<Record<ProfileKey, number>>;
@@ -154,6 +218,11 @@ export interface Geometry {
   sealLen: number;             // уплотнитель, м: 2 × периметр стёкол + периметр створок
   reinfLen: number;            // м, армирование (только ПВХ)
 }
+const emptyPieces = (): Record<PieceRole, number[]> => ({
+  frame:[], mullion:[], wSash:[], dSash:[], slidFrame:[], slidSash:[],
+  jointStraight:[], joint90:[], joint135:[],
+  bead:[], panel:[], reinf:[], net:[]
+});
 // отступ армирования рамы и створок с каждой стороны; настройки раскроя могут быть ещё не загружены
 const reinfOffset = () => (S.cutting && S.cutting.reinfOffset >= 0) ? S.cutting.reinfOffset : 40;
 
@@ -171,13 +240,63 @@ function sillGeometry(e: WinElement): Geometry {
   const W = parseMm(e.width), H = parseMm(e.height);
   const len = W > 0 ? W : 0, depth = H > 0 ? H : DEFAULT_SILL_DEPTH;
   return { W: len, H: depth, area: 0, frameLen: 0, mullionLen: 0, sashWinLen: 0, sashDoorLen: 0,
+           jointLen: 0, jointsByType: {},
            glassArea: 0, panelArea: 0, sashCount: 0, acc: {}, sillLen: len / 1000, sillWidth: nearestSillWidth(depth),
-           profileLen: 0, len: {}, pieces: { frame:[], mullion:[], wSash:[], dSash:[], slidFrame:[], slidSash:[], bead:[], panel:[], reinf:[], net:[] },
+           profileLen: 0, len: {}, pieces: emptyPieces(),
            glasses: [], nets: [], netArea: 0, reinfLen: 0, beadLen: 0, sealLen: 0 };
+}
+
+function blockGeometry(e: WinElement, mat: Mat): Geometry {
+  const { W, H } = syncBlockBounds(e);
+  const parts = e.parts || [];
+  const joints = e.joints || [];
+  const g: Geometry = {
+    W, H, area: 0, frameLen: 0, mullionLen: 0, sashWinLen: 0, sashDoorLen: 0,
+    jointLen: 0, jointsByType: {},
+    glassArea: 0, panelArea: 0, sashCount: 0, acc: {},
+    sillLen: e.sill ? (parseFloat(String(e.sillLen)) || 0) : 0,
+    sillWidth: e.sill ? (parseFloat(String(e.sillWidth)) || 20) : 0,
+    profileLen: 0, len: {}, pieces: emptyPieces(),
+    glasses: [], nets: [], netArea: 0, reinfLen: 0, beadLen: 0, sealLen: 0
+  };
+  parts.forEach(part => {
+    const pg = elementGeometry(partAsElement(e, part), mat);
+    g.area += pg.area;
+    g.frameLen += pg.frameLen;
+    g.mullionLen += pg.mullionLen;
+    g.sashWinLen += pg.sashWinLen;
+    g.sashDoorLen += pg.sashDoorLen;
+    g.glassArea += pg.glassArea;
+    g.panelArea += pg.panelArea;
+    g.sashCount += pg.sashCount;
+    g.netArea += pg.netArea;
+    g.beadLen += pg.beadLen;
+    g.sealLen += pg.sealLen;
+    g.reinfLen += pg.reinfLen;
+    g.profileLen += pg.profileLen;
+    (Object.keys(pg.acc) as AccKey[]).forEach(k => { g.acc[k] = (g.acc[k] || 0) + (pg.acc[k] || 0); });
+    (Object.keys(pg.len) as ProfileKey[]).forEach(k => { g.len[k] = (g.len[k] || 0) + (pg.len[k] || 0); });
+    (Object.keys(pg.pieces) as PieceRole[]).forEach(role => { if(pg.pieces[role].length) g.pieces[role].push(...pg.pieces[role]); });
+    if(pg.glasses.length) g.glasses.push(...pg.glasses);
+    if(pg.nets.length) g.nets.push(...pg.nets);
+  });
+  for(let i = 0; i < parts.length - 1; i++){
+    const jt = joints[i] || { type: 'straight' as const };
+    const lenMm = jointLengthMm(parts[i], parts[i + 1], jt, H);
+    if(lenMm > 0 && jt.type !== 'none'){
+      const lenM = lenMm / 1000;
+      g.jointLen += lenM;
+      g.jointsByType[jt.type] = (g.jointsByType[jt.type] || 0) + lenM;
+      const role = JOINT_META[jt.type].cutRole;
+      if(role) g.pieces[role].push(lenMm);
+    }
+  }
+  return g;
 }
 
 export function elementGeometry(e: WinElement, mat: Mat): Geometry {
   if(e.type === 'sill') return sillGeometry(e);
+  if(isBlockElement(e)) return blockGeometry(e, mat);
   const prof = profileFor({ type:mat });
   const out = computeLayout(e, prof);
   const { W, H } = out;
@@ -188,10 +307,11 @@ export function elementGeometry(e: WinElement, mat: Mat): Geometry {
 
   const g: Geometry = { W, H, area: W*H/1e6, frameLen: (2*(W+H) + 4*weldSide)/1000,
               mullionLen:0, sashWinLen:0, sashDoorLen:0,
+              jointLen:0, jointsByType:{},
               glassArea:0, panelArea:0, sashCount:0, acc:{},
               sillLen: e.sill ? (parseFloat(String(e.sillLen)) || 0) : 0,
               sillWidth: e.sill ? (parseFloat(String(e.sillWidth)) || 20) : 0,
-              profileLen:0, len:{}, pieces:{ frame:[], mullion:[], wSash:[], dSash:[], slidFrame:[], slidSash:[], bead:[], panel:[], reinf:[], net:[] },
+              profileLen:0, len:{}, pieces: emptyPieces(),
               glasses:[], nets:[], netArea:0, reinfLen:0, beadLen:0, sealLen:0 };
 
   // длины отдельных деталей в мм по ролям — для раскроя (в смету не входят)
@@ -309,10 +429,11 @@ export function pieceCount(qty: unknown): number {
 
 export interface ElementCost {
   g: Geometry; qty: number; mat: Mat;
-  profileCost: number; glassCost: number; panelCost: number; sillCost: number; accCost: number;
+  profileCost: number; jointCost: number; glassCost: number; panelCost: number; sillCost: number; accCost: number;
   reinfCost: number; netCost: number;
   beadCost: number; sealCost: number; colorCost: number;   // штапик, уплотнитель, доплата за цвет профиля
   glassCode: string; glassRate: number; color: ColorClass;
+  glassUnitPriced?: string;    // название стеклопакета, если его цена > 0 полностью заменила цену стекла
   unit: number; total: number; roundedTotal?: number;
 }
 export function calcElement(e: WinElement, project: Project | null | undefined): ElementCost {
@@ -320,13 +441,13 @@ export function calcElement(e: WinElement, project: Project | null | undefined):
   const g = elementGeometry(e, mat);
   const ps = S.prices;
   const p = ps.profile[mat];
-  const sliding = (e.type === 'sliding');
-  const frameRate = sliding ? p.slidFrame : p.frame;
-  const sashRate  = sliding ? p.slidSash  : p.wSash;
-  const doorRate  = sliding ? p.slidSash  : p.dSash;
-  const profileCost = g.frameLen * frameRate + g.mullionLen * p.mullion + g.sashWinLen * sashRate + g.sashDoorLen * doorRate;
+  const cp = (ps.connector && ps.connector[mat]) || { straight: 0, corner90: 0, bay135: 0 };
+  const profileCost = (Object.keys(g.len) as ProfileKey[]).reduce((sum, k) => sum + (g.len[k] || 0) * (p[k] || 0), 0);
+  const jointCost = ACTIVE_JOINT_TYPES.reduce((sum, jt) => sum + (g.jointsByType[jt] || 0) * (cp[jt] || 0), 0);
   const glassCode = findGlass(e.glass).code;
-  const glassRate = (ps.glassByType && ps.glassByType[glassCode]) || ps.glass;   // цена вида стекла или общая
+  const unitDef = e.type === 'sill' ? undefined : findGlassUnit(e.glassUnit, ps);
+  const glassUnitPriced = (unitDef && unitDef.price > 0) ? unitDef.name : undefined;
+  const glassRate = glassUnitPriced ? unitDef!.price : ((ps.glassByType && ps.glassByType[glassCode]) || ps.glass);   // цена стеклопакета, вида стекла или общая
   const glassCost = g.glassArea * glassRate;
   const panelCost = g.panelArea * ps.panel[mat];
   const sillRate  = (ps.sill && ps.sill[g.sillWidth]) || 0;
@@ -339,11 +460,11 @@ export function calcElement(e: WinElement, project: Project | null | undefined):
   const sealCost  = g.sealLen * (ps.seal || 0);
   const color = colorClass(e, project);
   const pct = color === 'colored' ? ps.colorPct.colored : color === 'laminated' ? ps.colorPct.laminated : 0;
-  const colorCost = profileCost * (Number(pct) || 0) / 100;
-  const unit = profileCost + glassCost + panelCost + sillCost + accCost + reinfCost + netCost + beadCost + sealCost + colorCost;
+  const colorCost = (profileCost + jointCost) * (Number(pct) || 0) / 100;
+  const unit = profileCost + jointCost + glassCost + panelCost + sillCost + accCost + reinfCost + netCost + beadCost + sealCost + colorCost;
   const q = parseMm(e.qty), qty = (Number.isFinite(q) && q >= 0) ? q : DEFAULT_QTY;   // 0 шт — это 0, а не 1
-  return { g, qty, mat, profileCost, glassCost, panelCost, sillCost, accCost, reinfCost, netCost, beadCost, sealCost, colorCost,
-           glassCode, glassRate, color, unit, total: unit * qty };
+  return { g, qty, mat, profileCost, jointCost, glassCost, panelCost, sillCost, accCost, reinfCost, netCost, beadCost, sealCost, colorCost,
+           glassCode, glassRate, color, ...(glassUnitPriced ? { glassUnitPriced } : {}), unit, total: unit * qty };
 }
 
 export interface EstimateLine { name: string; qty: number; unit: string; price: number; sum: number; }
@@ -353,14 +474,18 @@ export interface ProjectCost {
   discount: number;            // скидка в валюте (из процента или суммы проекта)
   advance: number; due: number;   // аванс и остаток к оплате
   waste: ProfileWaste | null;
-  totals: { qty: number; area: number; glassArea: number; profileLen: number; sillLen: number; netArea: number; reinfLen: number };
+  totals: { qty: number; area: number; glassArea: number; profileLen: number; jointLen: number; sillLen: number; netArea: number; reinfLen: number };
 }
 type RawLine = Omit<EstimateLine, 'sum'> & { fixedSum?: number };
 
 // роли профиля, которые идут в цену, и их цена за метр
-const PRICED_ROLES: PieceRole[] = ['frame', 'slidFrame', 'mullion', 'wSash', 'slidSash', 'dSash'];
+const PRICED_ROLES: PieceRole[] = ['frame', 'slidFrame', 'mullion', 'wSash', 'slidSash', 'dSash', 'jointStraight', 'joint90', 'joint135'];
 function roleRate(role: PieceRole, mat: Mat): number {
   if(role === 'reinf') return mat === 'pvc' ? (S.prices.reinf || 0) : 0;
+  const cp = S.prices.connector && S.prices.connector[mat];
+  if(role === 'jointStraight') return (cp && cp.straight) || 0;
+  if(role === 'joint90')       return (cp && cp.corner90) || 0;
+  if(role === 'joint135')      return (cp && cp.bay135)   || 0;
   return (S.prices.profile[mat] as Record<string, number>)[role] || 0;
 }
 /**
@@ -417,8 +542,13 @@ export function calcProject(project: Project): ProjectCost {
     const sumBy = (fn: (g: Geometry) => number, only?: (c: ElementCost) => boolean) =>
       list.reduce((a, c) => a + (only && !only(c) ? 0 : fn(c.g) * c.qty), 0);
     const raw: RawLine[] = [];
+    const cp = (ps.connector && ps.connector[mat]) || { straight: 0, corner90: 0, bay135: 0 };
     EST_PROFILE_ORDER.forEach(([k, label]) => raw.push({ name:label, unit:'м',  price:p[k] || 0,
       qty: sumBy(g => (g.len && g.len[k]) || 0) }));
+    ACTIVE_JOINT_TYPES.forEach(jt => raw.push({
+      name: JOINT_META[jt].estName!, unit: 'м', price: cp[jt] || 0,
+      qty: sumBy(g => (g.jointsByType && g.jointsByType[jt]) || 0)
+    }));
     // армирование — строкой только когда у него есть цена (иначе смета прежняя)
     if(mat === 'pvc' && ps.reinf > 0) raw.push({ name:'Армирование', unit:'м', price:ps.reinf, qty: sumBy(g => g.reinfLen) });
     const profileRaw = raw.slice();
@@ -432,11 +562,16 @@ export function calcProject(project: Project): ProjectCost {
     }
     ACC_PARTS.forEach(([k, label]) => raw.push({ name:label, unit:'шт', price:ps.accessory[k] || 0,
       qty: sumBy(g => g.acc[k] || 0) }));
-    // стекло: если заданы цены по видам — строкой на каждый вид, иначе одной строкой, как раньше
+    // стекло: окна со стеклопакетом (цена > 0) — отдельной строкой, остальные — как раньше
+    const regularGlass = (c: ElementCost) => !c.glassUnitPriced;
     if(ps.glassByType && Object.values(ps.glassByType).some(v => Number(v) > 0)){
-      [...new Set(list.map(c => c.glassCode))].forEach(code => raw.push({ name:'Стекло: ' + glassShortName(code), unit:'м²',
-        price: (ps.glassByType[code] || ps.glass || 0), qty: sumBy(g => g.glassArea, c => c.glassCode === code) }));
-    }else raw.push({ name:'Стекло', unit:'м²', price:ps.glass || 0, qty: sumBy(g => g.glassArea) });
+      [...new Set(list.filter(regularGlass).map(c => c.glassCode))].forEach(code => raw.push({ name:'Стекло: ' + glassShortName(code), unit:'м²',
+        price: (ps.glassByType[code] || ps.glass || 0), qty: sumBy(g => g.glassArea, c => regularGlass(c) && c.glassCode === code) }));
+    }else raw.push({ name:'Стекло', unit:'м²', price:ps.glass || 0, qty: sumBy(g => g.glassArea, regularGlass) });
+    [...new Set(list.filter(c => c.glassUnitPriced).map(c => c.glassUnitPriced!))].forEach(name => {
+      const u = findGlassUnit(name, ps);
+      raw.push({ name:'Стеклопакет ' + name, unit:'м²', price: u ? u.price : 0, qty: sumBy(g => g.glassArea, c => c.glassUnitPriced === name) });
+    });
     raw.push({ name:'Панель', unit:'м²', price:ps.panel[mat] || 0, qty: sumBy(g => g.panelArea) });
     raw.push({ name:'Москитная сетка', unit:'м²', price:ps.net || 0, qty: sumBy(g => g.netArea) });
     SILL_WIDTHS.forEach(w => raw.push({ name:'Подоконник, ' + w + ' см', unit:'м',
@@ -455,6 +590,9 @@ export function calcProject(project: Project): ProjectCost {
       const base = EST_PROFILE_ORDER.reduce((acc, [k]) => {
         const q = sumBy(g => (g.len && g.len[k]) || 0, only);
         return q > 1e-9 ? acc + roundHalfEven(roundHalfEven(p[k] || 0, d) * roundHalfEven(q, 1), d) : acc;
+      }, 0) + ACTIVE_JOINT_TYPES.reduce((acc, jt) => {
+        const q = sumBy(g => (g.jointsByType && g.jointsByType[jt]) || 0, only);
+        return q > 1e-9 ? acc + roundHalfEven(roundHalfEven(cp[jt] || 0, d) * roundHalfEven(q, 1), d) : acc;
       }, 0);
       raw.push({ name:'Доплата: ' + label + ', ' + fmtNum(pc, 0, 2) + '%', unit:'шт', price:0, qty: 1, fixedSum: base * pc / 100 });
     });
@@ -493,6 +631,7 @@ export function calcProject(project: Project): ProjectCost {
       area:       items.reduce((a, c) => a + c.g.area       * c.qty, 0),
       glassArea:  items.reduce((a, c) => a + c.g.glassArea  * c.qty, 0),
       profileLen: items.reduce((a, c) => a + c.g.profileLen * c.qty, 0),
+      jointLen:   items.reduce((a, c) => a + (c.g.jointLen || 0) * c.qty, 0),
       sillLen:    items.reduce((a, c) => a + (c.g.sillLen || 0) * c.qty, 0),
       netArea:    items.reduce((a, c) => a + c.g.netArea    * c.qty, 0),
       reinfLen:   items.reduce((a, c) => a + c.g.reinfLen   * c.qty, 0)

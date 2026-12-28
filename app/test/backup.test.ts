@@ -159,3 +159,34 @@ test('файл от API (?format=georomb) импортируется: окна, 
   assert.deepEqual(p.elements[1].root!.inner!.children!.map(c => c.fill), ['glass', 'panelH']);
   assert.ok(p.elements.every(e => isElementValid(e)), 'элементы рисуются и считаются');
 });
+
+test('импорт старой копии: «Сегодня» сохраняется, пустая или отсутствующая дата не заменяется на «Сегодня»', async () => {
+  await importProjectsFromFile(fileInput(backup([
+    proj([], { name: 'С датой', number: 1, date: 'Сегодня' }),
+    proj([], { name: 'Пустая', number: 2, date: '' }),
+    { id: 3, number: 3, name: 'Без даты', type: 'pvc', elements: [] }
+  ])));
+  assert.equal(S.projects.find(p => p.name === 'С датой')!.date, 'Сегодня');
+  assert.equal(S.projects.find(p => p.name === 'Пустая')!.date, '');
+  assert.equal(S.projects.find(p => p.name === 'Без даты')!.date, '');
+});
+
+test('повторный импорт старой копии («Сегодня» или без даты) к проекту с датой «Сегодня» — без дублей', async () => {
+  // порядок полей как у проектов, сохранённых старым backup.ts
+  S.projects = [{ id: 1, number: 1, name: 'Старый', date: 'Сегодня', type: 'pvc', phone: '', address: '', description: '', elements: [] }];
+  await importProjectsFromFile(fileInput(backup([
+    proj([], { id: 10, number: 5, name: 'Старый', date: 'Сегодня', phone: '', address: '', description: '' })
+  ])));
+  assert.equal(S.projects.length, 1);
+  assert.equal(S.projects[0].date, 'Сегодня');
+  assert.match(dom.toast(), /Импортировано проектов: 0/);
+  assert.match(dom.toast(), /уже были: 1/);
+
+  await importProjectsFromFile(fileInput(backup([
+    { id: 11, number: 6, name: 'Старый', type: 'pvc', phone: '', address: '', description: '', elements: [] }
+  ])));
+  assert.equal(S.projects.length, 1);
+  assert.equal(S.projects[0].date, 'Сегодня');
+  assert.match(dom.toast(), /Импортировано проектов: 0/);
+  assert.match(dom.toast(), /уже были: 1/);
+});

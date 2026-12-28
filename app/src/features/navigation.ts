@@ -4,17 +4,20 @@ import { closeColorPicker, closeConfirm, closeSummary } from '../ui/dialogs.ts';
 import { nativePlugins } from '../platform/capacitor.ts';
 import { closeNewProject, closeProjectMenu, closeProjectScreen } from './projects.ts';
 import { closeEditElement, closeElementForm, closeElementMenu } from './elementForm.ts';
+import { closeMineMenu, closeTemplateNameDialog, closeTemplateScreen } from './templates.ts';
 import { closeDimSheet, closeElementView } from './elementView.ts';
 import { close3DView } from './view3d.ts';
 import { closeCatalogProjectPicker, closeColorSetting } from './catalog.ts';
 import { closeCutHelp, closeCutProjectPicker } from './cutting.ts';
 import { closeWhAdd, closeWhPickPiece, closeWhPickProject, closeWhPicker, closeWhSearch } from './warehouse.ts';
-import { closePriceEstimate, closePriceSetting } from './priceScreens.ts';
+import { closePriceEstimate, closePriceSetting, closeGlassUnitForm } from './priceScreens.ts';
 import { closeExportPicker } from './backup.ts';
 import { pcmClose, pecmClose } from './menus.ts';
 import { closeAbout } from './about.ts';
 import { closeGlassScreen } from './glassList.ts';
 import { closePdfOptions } from './pdfI18n.ts';
+import { closePdfPreview } from './pdf.ts';
+import { topScreenId } from '../ui/backOrder.ts';
 
 export type TabName = 'settings' | 'catalog' | 'cutting' | 'warehouse';
 const TAB_SCREENS: Record<TabName, string> = {
@@ -43,7 +46,7 @@ export function showTab(name: TabName | null): void {
 export function openSettings(): void { showTab('settings'); }
 export function closeSettings(): void { showTab(null); }
 
-// Порядок «Назад»: 1) верхняя шторка/диалог; 2) верхний экран (от вложенных к корневым);
+// Порядок «Назад»: 1) верхняя шторка/диалог; 2) экран, который виден сверху (topScreenId);
 // 3) на списке проектов — свернуть приложение. fromGesture — жест от края: на корне ничего не делаем.
 export function handleHardwareBack(fromGesture?: boolean): void {
   const overlays: [string, () => void][] = [
@@ -54,6 +57,9 @@ export function handleHardwareBack(fromGesture?: boolean): void {
     ['whPickPieceBackdrop', closeWhPickPiece],
     ['whPickProjectBackdrop', closeWhPickProject],
     ['colorPickBackdrop', closeColorPicker],
+    ['tplNameBackdrop', closeTemplateNameDialog],
+    ['tplMineMenuBackdrop', closeMineMenu],
+    ['glassUnitBackdrop', closeGlassUnitForm],
     ['dimBackdrop', closeDimSheet],
     ['editElementBackdrop', closeEditElement],
     ['confirmBackdrop', closeConfirm],
@@ -70,8 +76,10 @@ export function handleHardwareBack(fromGesture?: boolean): void {
   ];
   for(const [id, close] of overlays){ if(isOpen(id)){ close(); return; } }
   const screens: [string, () => void][] = [
+    ['pdfPreviewScreen', closePdfPreview],
     ['view3dScreen', close3DView],
     ['newProjectScreen', closeNewProject],
+    ['templateScreen', closeTemplateScreen],
     ['elementScreen', closeElementForm],
     ['elementViewScreen', closeElementView],
     ['glassScreen', closeGlassScreen],
@@ -84,7 +92,11 @@ export function handleHardwareBack(fromGesture?: boolean): void {
     ['catalogScreen', () => showTab(null)],
     ['settingsScreen', closeSettings],
   ];
-  for(const [id, close] of screens){ if(isOpen(id)){ close(); return; } }
+  const top = topScreenId([...document.querySelectorAll<HTMLElement>('.screen.open')]
+    .filter(el => screens.some(([id]) => id === el.id))
+    .map(el => ({ id: el.id, z: parseInt(getComputedStyle(el).zIndex, 10) || 0 })));
+  const entry = screens.find(([id]) => id === top);
+  if(entry){ entry[1](); return; }
   if(fromGesture === true) return;
   // корневой экран — сворачиваем приложение (не закрываем процесс резко)
   try{

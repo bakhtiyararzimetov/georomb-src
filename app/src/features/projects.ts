@@ -5,10 +5,13 @@ import { $, $input, escapeHtml, showToast } from '../ui/dom.ts';
 import { openConfirm, openSummaryRows } from '../ui/dialogs.ts';
 import { elementColorHex, findColor } from '../data/colors.ts';
 import { layoutForDrawing, parseMm } from '../model/layout.ts';
-import { renumberTree } from '../model/tree.ts';
+import { blockLayoutForDrawing, isBlockElement } from '../model/block.ts';
+import { renumberElement } from '../model/tree.ts';
 import { calcProject, fmtMoney, fmtNum, fmtSummaryMoney } from '../model/pricing.ts';
 import { buildSillSvg, buildSvg } from '../render/svg.ts';
+import { buildBlockSvg } from '../render/blockSvg.ts';
 import { getCurrentProject, nextFreeNumber, saveProjects, withoutHistory } from '../storage.ts';
+import { formatLocalDate } from './autoBackup.ts';
 
 export const DELETE_PROJECT_TEXT = 'Вы уверены, что хотите удалить выбранный проект?';
 
@@ -25,7 +28,7 @@ export function render(filter = ''): void {
         <div class="avatar">${p.number != null ? escapeHtml(String(p.number)) : p.id}</div>
         <div class="project-info">
           <div class="project-name">${escapeHtml(p.name)}</div>
-          <div class="project-meta">${escapeHtml(p.date)}</div>
+          <div class="project-meta">${escapeHtml((!p.date || p.date.trim().toLowerCase() === 'сегодня') ? '' : p.date)}</div>
         </div>
       </div>
     `).join('');
@@ -92,7 +95,7 @@ export function saveProjectForm(): void {
     return;
   }
   const type = (document.querySelector('input[name="projType"]:checked') as HTMLInputElement).value as 'pvc' | 'alu';
-  const project: Project = Object.assign({ id: S.nextId++, date: 'Сегодня', type, elements: [] as WinElement[] }, data);
+  const project: Project = Object.assign({ id: S.nextId++, date: formatLocalDate(), type, elements: [] as WinElement[] }, data);
   S.projects.unshift(project);
   closeNewProject();
   saveProjects();
@@ -129,8 +132,10 @@ export function renderCanvas(): void {
   }
   canvas.innerHTML = `<div class="elem-list">` + project.elements.map((e, i) => {
     const c = findColor(project, e.color);
+    const blkBadge = isBlockElement(e) ? `<span class="elem-blk-badge">Блок · ${e.parts.length} ч.</span>` : '';
     return `
-      <div class="elem-card" onclick="openElementView(${e.id})">
+      <div class="elem-card${isBlockElement(e) ? ' elem-card-block' : ''}" onclick="openElementView(${e.id})">
+        ${blkBadge}
         <div class="elem-thumb">${elementThumbSvg(e, project)}</div>
         <div class="elem-foot">
           <div class="elem-num">${i + 1}</div>
@@ -141,17 +146,30 @@ export function renderCanvas(): void {
   }).join('') + `</div>`;
 }
 
-// миниатюра схемы для карточки: та же отрисовка, что на экране элемента; у градиента стекла свой id, клики убраны
-function elementThumbSvg(e: WinElement, project: Project): string {
+// миниатюра схемы для карточки: пропорциональный вектор (линии сжимаются вместе с рамой и не слипаются); у градиента свой id, клики убраны
+export function elementThumbSvg(e: WinElement, project: Project, gradId = 'T' + e.id): string {
   if(e.type === 'sill'){
     const W = parseMm(e.width) || DEFAULT_W, H = parseMm(e.height) || DEFAULT_H;
-    return buildSillSvg(W, H, elementColorHex(e, project)).replace('<svg ', '<svg preserveAspectRatio="xMidYMid meet" ');
+    return buildSillSvg(W, H, elementColorHex(e, project), {
+      proportional: true,
+      strokeMm: Math.max(5.0, Math.max(W, H) / 240)
+    }).replace('<svg ', '<svg preserveAspectRatio="xMidYMid meet" ');
+  }
+  if(isBlockElement(e)){
+    const blk = blockLayoutForDrawing(e, project);
+    blk.color = elementColorHex(e, project);
+    blk.glass = e.glass;
+    return buildBlockSvg(blk, { mode: 'thumb', showDims: false, gradId: 'glassGrad' + gradId }).svg
+      .replace('<svg ', '<svg preserveAspectRatio="xMidYMid meet" ');
   }
   const out = layoutForDrawing(e, project);
   out.color = elementColorHex(e, project); out.glass = e.glass;
-  return buildSvg(out.W, out.H, out)
+  const maxDim = Math.max(out.W, out.H);
+  const strokeMm = Math.min((out.frameT || 45) * 0.16, Math.max(4.8, maxDim / 260));
+  const openMm = Math.max(6.2, maxDim / 200);
+  return buildSvg(out.W, out.H, out, null, { proportional: true, strokeMm, openMm })
     .replace('<svg ', '<svg preserveAspectRatio="xMidYMid meet" ')
-    .replace(/glassGrad/g, 'glassGradT' + e.id)
+    .replace(/glassGrad/g, 'glassGrad' + gradId)
     .replace(/ data-nid="\d+"/g, '')
     .replace(/ onclick="selectNode\(\d+\)"/g, '')
     .replace(/ style="cursor:pointer"/g, '');
@@ -177,9 +195,9 @@ export function copyProject(id: number): void {
   copy.id = S.nextId++;
   copy.number = nextFreeNumber();
   copy.name = src.name + ' (копия)';
-  copy.date = 'Сегодня';
+  copy.date = formatLocalDate();
   if(!Array.isArray(copy.elements)) copy.elements = [];
-  copy.elements.forEach(el => { el.id = S.nextElemId++; el.history = []; el.redo = []; renumberTree(el.root); });
+  copy.elements.forEach(el => { el.id = S.nextElemId++; el.history = []; el.redo = []; renumberElement(el); });
   S.projects.unshift(copy);
   saveProjects();
   rerenderList();
@@ -205,7 +223,7 @@ export function confirmDeleteCurrentProject(): void {
 export function openProjectSummaryFor(project: Project): void {
   const els = project.elements || [];
   const res = els.length ? calcProject(project) : null;
-  const totals = res ? res.totals : { qty:0, area:0, glassArea:0, profileLen:0, sillLen:0 };
+  const totals = res ? res.totals : { qty:0, area:0, glassArea:0, profileLen:0, jointLen:0, sillLen:0 };
   const rows: [string, unknown][] = [
     ['Номер проекта', project.number != null ? project.number : project.id],
     ['Название проекта', project.name],
@@ -214,6 +232,7 @@ export function openProjectSummaryFor(project: Project): void {
     ['Площадь стекла', fmtNum(totals.glassArea, 1) + ' м²'],
     ['Длина профиля', fmtNum(totals.profileLen, 1) + ' м']
   ];
+  if(totals.jointLen > 1e-9) rows.push(['Соединитель', fmtNum(totals.jointLen, 2) + ' м']);
   (res ? res.lines : []).filter(l => l.name.indexOf('Подоконник') === 0)
     .forEach(l => rows.push([l.name, fmtNum(l.qty, 2) + ' м · ' + fmtMoney(l.sum)]));
   if(totals.sillLen > 1e-9) rows.push(['Подоконник, всего', fmtNum(totals.sillLen, 2) + ' м']);

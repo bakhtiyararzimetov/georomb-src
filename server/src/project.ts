@@ -7,6 +7,7 @@ import { renumberTree } from '../../app/src/model/tree.ts';
 import { colorsForProject, findColor } from '../../app/src/data/colors.ts';
 import { GLASS_TYPES } from '../../app/src/data/glass.ts';
 import { MAX_SIZE_MM } from '../../app/src/model/sizeLimit.ts';
+import { GLASS_UNIT_MAX_LEN } from '../../app/src/model/pricing.ts';
 
 export const MAX_ELEMENTS = 50, MAX_NODES = 500, MAX_DEPTH = 20;
 // предел размера — общий с приложением (опечатка «лишняя цифра» не должна проходить ни там, ни тут)
@@ -113,6 +114,14 @@ function parseElement(v: unknown, i: number, project: Project): WinElement {
   else if(project.defaultColor) e.color = project.defaultColor;
   const glass = text(v.glass, 'glass') || project.defaultGlass;
   if(glass){ checkGlass(glass, `${where}: glass`); e.glass = glass; }
+  if(v.glassUnit !== undefined && v.glassUnit !== null){
+    if(typeof v.glassUnit !== 'string') return fail(`${where}: Поле glassUnit должно быть строкой`);
+    // одиночные суррогаты → U+FFFD, длина по кодовым точкам (не режем эмодзи)
+    const gu = v.glassUnit.toWellFormed().trim();
+    if(Array.from(gu).length > GLASS_UNIT_MAX_LEN)
+      return fail(`${where}: Поле glassUnit должно быть не длиннее ${GLASS_UNIT_MAX_LEN} символов`);
+    if(gu && type !== 'sill') e.glassUnit = gu;
+  }
   if(v.net === true) e.net = true;
   if(v.sill === true && type !== 'sill'){          // у отдельного подоконника своего подоконника нет
     e.sill = true;

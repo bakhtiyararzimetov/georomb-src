@@ -9,6 +9,7 @@ import { globalChain, type DimSeg } from '../../app/src/model/dims.ts';
 import { elementGeometry, fmtNum } from '../../app/src/model/pricing.ts';
 import { drawingSvg, leafDesc, pdfGlassLabel } from '../../app/src/render/drawingSvg.ts';
 import { pdfT } from '../../app/src/features/pdfI18n.ts';
+import { layoutPdfElementTable } from '../../app/src/ui/pdfPreview.ts';
 
 export const PAGE_W = 1240, PAGE_H = 1754;
 const M = 90;
@@ -33,15 +34,6 @@ function text(s: unknown, x: number, y: number, size: number, o: TextOpts = {}):
   }
   const rot = o.rotate ? ` transform="rotate(-90 ${x} ${y})"` : '';
   return `<text x="${x}" y="${y}" font-size="${size}" font-weight="${o.bold ? 600 : 400}" fill="${o.color || INK}" text-anchor="${o.anchor || 'start'}"${fit}${rot}>${escapeXml(t)}</text>`;
-}
-// значение в таблице: не влезает в строку даже мельче — две строки, а не «…»
-function cellText(s: string, x: number, y: number, maxW: number): string {
-  const size = 30, small = 22, fits = (t: string, sz: number) => t.length * sz * 0.7 <= maxW;
-  if(fits(s, small) || s.indexOf(' ') < 0) return text(s, x, y, size, { bold: true, maxW });
-  // «Антрацит (RAL 7016)» — перенос перед скобкой, иначе — по пробелу ближе к середине
-  let cut = s.lastIndexOf(' (');
-  if(cut <= 0) for(let i = 0; i < s.length; i++) if(s[i] === ' ' && (cut <= 0 || Math.abs(i - s.length / 2) < Math.abs(cut - s.length / 2))) cut = i;
-  return text(s.slice(0, cut), x, y - 12, small, { bold: true, maxW }) + text(s.slice(cut + 1), x, y + 14, small, { bold: true, maxW });
 }
 const line = (x0: number, y0: number, x1: number, y1: number, color: string, w: number) =>
   `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${color}" stroke-width="${w}"/>`;
@@ -121,7 +113,7 @@ export function elementPageSvg(project: Project, idx: number): string {
   p.push(dimsY(dx, dy, dh, globalChain(e.root, 'y', null, H), H));
 
   // таблица и створки
-  p.push(bar(M, 1320, PAGE_W - 2 * M, 2));
+  p.push(bar(M, 1250, PAGE_W - 2 * M, 2));
   const rows: [string, string][] = [
     [pdfT('size'),         Math.round(W) + ' × ' + Math.round(H) + ' ' + pdfT('mm')],
     [pdfT('qty'),          fmtNum(qty, 0, 2) + ' ' + pdfT('pcs')],
@@ -131,25 +123,42 @@ export function elementPageSvg(project: Project, idx: number): string {
   if(!isSill){
     const profile = findColor(project, e.color) || colorsForProject(project)[0];   // без цвета — белый, как на чертеже
     // у стекла в таблице — без серии («Тёмно-серый», а не «Тёмно-серый (Planibel Dark Grey)»): иначе не влезает
-    rows.push([pdfT('area'), fmtNum(W * H / 1e6 * qty, 2) + ' м²'], [pdfT('glassColor'), pdfGlassLabel(e)],
-              [pdfT('profileColor'), profile ? profile.name : '']);
+    rows.push([pdfT('area'), fmtNum(W * H / 1e6 * qty, 2) + ' м²'], [pdfT('glassColor'), pdfGlassLabel(e)]);
+    if(e.glassUnit) rows.push([pdfT('glassUnit'), e.glassUnit]);
+    rows.push([pdfT('profileColor'), profile ? profile.name : '']);
   }
   if(e.type === 'sill' || e.sill){
     const g = elementGeometry(e, project.type === 'alu' ? 'alu' : 'pvc');   // как в смете: длина и ширина полки
     rows.push([pdfT('sill'), fmtNum(g.sillLen * qty, 2) + ' ' + pdfT('m') + ' × ' + g.sillWidth + ' ' + pdfT('cm')]);
   }
   if(e.net) rows.push([pdfT('net'), pdfT('yes')]);
-  const step = rows.length > 7 ? 48 : 54;             // 8 строк по 54 не помещаются на лист
-  rows.forEach((r, i) => {
-    const y = 1382 + i * step;
-    p.push(text(r[0], M, y, 30, { color: GREY }));
-    p.push(cellText(r[1], 390, y, 230));
+  // приближённая ширина DejaVu Sans (пробел, пунктуация, цифры, широкие буквы) — как в features/pdf.ts
+  const charEm = (ch: string) => ch === ' ' ? 0.34 : ',.:;!|ilI'.includes(ch) ? 0.36 : '()-/\\'.includes(ch) ? 0.44
+    : '0123456789'.includes(ch) ? 0.696 : 'мМшШщЩжЖюЮфФыЫmMwW×'.includes(ch) ? 0.8 : /[A-ZА-ЯЁ]/.test(ch) ? 0.72 : 0.65;
+  const measure = (t: string, size: number, bold = true) => {
+    let em = 0;
+    for(const ch of t) em += charEm(ch);
+    return em * size * (bold ? 1 : 0.9);
+  };
+  const valueMaxW = 250;
+  const lay = layoutPdfElementTable(rows, { topY: 1298, maxBottomY: PAGE_H - M, valueMaxW, measure });
+  lay.rows.forEach((r, i) => {
+    // «Антрацит (RAL 7016)» / «Белый (RAL 9016)» — перенос перед скобкой, если обе строки помещаются
+    const raw = rows[i][1];
+    const cut = r.valLines.length === 2 ? raw.lastIndexOf(' (') : -1;
+    const valLines = cut > 0 && measure(raw.slice(0, cut), lay.fontSize) <= valueMaxW && measure(raw.slice(cut + 1), lay.fontSize) <= valueMaxW
+      ? [raw.slice(0, cut), raw.slice(cut + 1)]
+      : r.valLines;
+    p.push(text(r.label, M, r.y, lay.fontSize, { color: GREY, maxW: 265 }));
+    valLines.forEach((ln, li) => {
+      p.push(text(ln, 370, r.y + li * lay.lineH, lay.fontSize, { bold: true }));
+    });
   });
-  if(!isSill) p.push(text(pdfT('sashes'), 640, 1382, 30, { color: GREY }));
+  if(!isSill) p.push(text(pdfT('sashes'), 640, 1298, 30, { color: GREY }));
   const leaves = isSill ? [] : out.leaves.map(l => leafDesc(l.node));
   const show = leaves.length > 5 ? 4 : leaves.length;
-  for(let i = 0; i < show; i++) p.push(text((i + 1) + '. ' + leaves[i], 640, 1436 + i * 54, 28, { maxW: PAGE_W - M - 640 }));
-  if(leaves.length > 5) p.push(text(pdfT('andMore') + ' ' + (leaves.length - 4), 640, 1436 + 4 * 54, 28, { color: GREY }));
+  for(let i = 0; i < show; i++) p.push(text((i + 1) + '. ' + leaves[i], 640, 1352 + i * 54, 28, { maxW: PAGE_W - M - 640 }));
+  if(leaves.length > 5) p.push(text(pdfT('andMore') + ' ' + (leaves.length - 4), 640, 1352 + 4 * 54, 28, { color: GREY }));
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}" viewBox="0 0 ${PAGE_W} ${PAGE_H}" font-family="${PAGE_FONT}">`
     + `<rect width="${PAGE_W}" height="${PAGE_H}" fill="#ffffff"/>` + p.join('') + `</svg>`;
