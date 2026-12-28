@@ -1,28 +1,27 @@
-// Экран готовых схем окон («Новое окно»), добавление в один клик, полоска размеров, свои заготовки («Мои»).
+// Экран готовых схем окон («Новое окно»), добавление в один клик, свои заготовки («Мои»).
 import type { Project, TreeNode, WinElement } from '../types.ts';
 import { $, $input, escapeHtml, isOpen, showToast, vibrate } from '../ui/dom.ts';
 import { openConfirm } from '../ui/dialogs.ts';
 import { colorsForProject, findColor, projectMat } from '../data/colors.ts';
 import { GLASS_NEW_DEFAULT, findGlass } from '../data/glass.ts';
 import {
-  buildTemplateElement, findPresetTemplate, templatesForTab, typicalSizesForTemplate
+  buildTemplateElement, findPresetTemplate, templatesForTab
 } from '../data/templates.ts';
 import { BLOCK_TEMPLATES, buildBlockElement, findBlockTemplate } from '../data/blockTemplates.ts';
 import { JOINT_META, createBlankBlock, isBlockElement, jointLengthMm, syncBlockBounds } from '../model/block.ts';
 import { fmtNum } from '../model/pricing.ts';
 type TemplateTab = 'popular' | 'all' | 'blocks' | 'sliding' | 'mine';
 import {
-  MAX_SIZES_PER_SCHEME, MAX_TEMPLATE_NAME_LEN, deleteMyTemplate, getLastSchemeSize, getMyTemplate, getSchemeSizes,
+  MAX_TEMPLATE_NAME_LEN, deleteMyTemplate, getLastSchemeSize, getMyTemplate,
   listMyTemplates, rememberSchemeSize, renameMyTemplate, sanitizeTemplateName, saveMyTemplate
 } from '../model/templateStore.ts';
-import { ensureRoot, renumberElement, renumberTree } from '../model/tree.ts';
+import { renumberElement, renumberTree } from '../model/tree.ts';
 import { parseMm } from '../model/layout.ts';
 import { sizeLimitError } from '../model/sizeLimit.ts';
-import { INVALID_ELEMENT_MSG, beginChange, finishChange, isElementValid, restoreSnapshot } from '../model/history.ts';
-import { setElementSize } from '../model/dims.ts';
+import { INVALID_ELEMENT_MSG, isElementValid } from '../model/history.ts';
 import { currentElement, getCurrentProject, saveProjects } from '../storage.ts';
 import { createProjectElement, openElementForm } from './elementForm.ts';
-import { closeElementView, openElementView, renderElementView } from './elementView.ts';
+import { openElementView } from './elementView.ts';
 import { elementThumbSvg, renderCanvas } from './projects.ts';
 
 const VALID_TABS: TemplateTab[] = ['popular', 'all', 'blocks', 'sliding', 'mine'];
@@ -33,15 +32,8 @@ const svgCache = new Map<string, string>();
 const tabHtmlCache = new Map<string, string>();
 let lastTabBuildMs = 0;
 
-interface ActiveSizeBar {
-  elemId: number;
-  schemeId: string;
-  defaultSize: [number, number];
-  isDoor: boolean;
-  tab: TemplateTab;
-  chips: [number, number][];
-}
-let activeBar: ActiveSizeBar | null = null;
+// Окно, только что добавленное из схемы: введённый на чертеже размер запоминается для этой схемы
+let sizeTracking: { elemId: number; schemeId: string } | null = null;
 
 // Состояние диалога сохранения/переименования и меню долгого нажатия «Мои»
 let nameDialogMode: { kind: 'save' } | { kind: 'rename'; id: string } | null = null;
@@ -59,7 +51,7 @@ export const getLastTabBuildMs = (): number => lastTabBuildMs;
 export function resetTemplateCaches(): void {
   svgCache.clear();
   tabHtmlCache.clear();
-  activeBar = null;
+  sizeTracking = null;
   currentTab = 'popular';
   nameDialogMode = null;
   mineMenuId = null;
@@ -233,70 +225,6 @@ export function setTemplateTab(tab: TemplateTab): void {
   if(body) body.scrollTop = 0;
 }
 
-// Сбор до 4 частых размеров: сначала последние размеры мастера, потом типовые, без повторов
-function buildSizeChips(schemeId: string, defaultSize: [number, number], isDoor: boolean, tab: TemplateTab): [number, number][] {
-  const seen = new Set<string>();
-  const out: [number, number][] = [];
-  const push = (w: number, h: number) => {
-    const rw = Math.round(w), rh = Math.round(h);
-    if(!(rw > 0 && rh > 0)) return;
-    const k = `${rw}x${rh}`;
-    if(seen.has(k) || out.length >= MAX_SIZES_PER_SCHEME) return;
-    seen.add(k);
-    out.push([rw, rh]);
-  };
-  for(const [w, h] of getSchemeSizes(schemeId)) push(w, h);
-  const baseTab = tab === 'blocks' ? 'popular' : tab;
-  for(const [w, h] of typicalSizesForTemplate({ tab: baseTab, w: defaultSize[0], h: defaultSize[1], isDoor })) push(w, h);
-  return out;
-}
-
-function renderSizeBar(e: WinElement): void {
-  const bar = $('tplSizeBar');
-  if(!activeBar){
-    bar.classList.remove('open');
-    return;
-  }
-  const curW = Math.round(parseMm(e.width) || activeBar.defaultSize[0]);
-  const curH = Math.round(parseMm(e.height) || activeBar.defaultSize[1]);
-  activeBar.chips = buildSizeChips(activeBar.schemeId, activeBar.defaultSize, activeBar.isDoor, activeBar.tab);
-  const curEl = bar.querySelector('.tpl-cur');
-  if(curEl) curEl.textContent = fmtDim(curW, curH);
-  const sizesEl = bar.querySelector('.tpl-sizes');
-  if(sizesEl){
-    sizesEl.innerHTML = activeBar.chips.map(([w, h], i) => {
-      const act = (w === curW && h === curH) ? ' active' : '';
-      return `<button class="tpl-chip${act}" data-chip-idx="${i}">${fmtDim(w, h)}</button>`;
-    }).join('');
-  }
-  bar.classList.add('open');
-}
-
-function showTemplateSizeBar(e: WinElement, schemeId: string, defaultSize: [number, number], isDoor: boolean, tab: TemplateTab): void {
-  activeBar = { elemId: e.id, schemeId, defaultSize, isDoor, tab, chips: [] };
-  renderElementView();         // рисует и полоску: масштаб схемы — с её учётом
-}
-
-/** Перерисовка экрана элемента: полоска показывает размер после «Отменить» и пропадает, если открыто другое окно или элемент стал блоком. */
-export function syncTemplateSizeBar(): void {
-  if(!activeBar) return;
-  const e = currentElement();
-  if(!e || e.id !== activeBar.elemId || isBlockElement(e)){ hideTemplateSizeBar(); return; }
-  renderSizeBar(e);
-}
-
-/** «×»: полоска убрана — схема снова занимает всю высоту. */
-export function closeTemplateSizeBar(): void {
-  hideTemplateSizeBar();
-  renderElementView();
-}
-
-export function hideTemplateSizeBar(): void {
-  activeBar = null;
-  const bar = document.getElementById('tplSizeBar');
-  if(bar) bar.classList.remove('open');
-}
-
 export function pickTemplate(tplId: string): void {
   const project = getCurrentProject();
   if(!project) return;
@@ -373,7 +301,7 @@ export function pickTemplate(tplId: string): void {
     renderCanvas();
     closeTemplateScreen();
     openElementView(created.id);
-    showTemplateSizeBar(created, preset.id, [preset.w, preset.h], !!preset.isDoor, preset.tab);
+    sizeTracking = { elemId: created.id, schemeId: preset.id };
     return;
   }
 
@@ -433,59 +361,22 @@ export function pickTemplate(tplId: string): void {
   renderCanvas();
   closeTemplateScreen();
   openElementView(created.id);
-  showTemplateSizeBar(created, saved.id, [defW, defH], false, 'mine');
+  sizeTracking = { elemId: created.id, schemeId: saved.id };
 }
 
-export function applyTemplateSize(w: number, h: number): void {
-  const bar = activeBar;
-  const e = currentElement();
-  if(!bar || !e || e.id !== bar.elemId) return;
-  const tooBig = sizeLimitError(w, h);
-  if(tooBig){ showToast(tooBig, 4000); return; }
-  ensureRoot(e);
-  const tok = beginChange(e);
-  let ok = true;
-  for(const [which, v] of [['width', w], ['height', h]] as const){
-    if(parseMm(e[which]) === v) continue;
-    if(!setElementSize(e, which, v)){ ok = false; break; }
-  }
-  if(!ok){
-    restoreSnapshot(e, tok.snap);
-    return;
-  }
-  if(!finishChange(e, tok)) return;
-  rememberSchemeSize(bar.schemeId, w, h);
-  tabHtmlCache.clear();
-  renderElementView();
-  renderCanvas();
-}
+/** Ушли с экрана окна или открыли другое — размеры схемы больше не запоминаем. */
+export function stopTemplateSizeTracking(): void { sizeTracking = null; }
 
-export function removeTemplateElement(): void {
-  const bar = activeBar;
-  const project = getCurrentProject();
-  if(!bar || !project) return;
-  const idx = project.elements.findIndex(el => el.id === bar.elemId);
-  hideTemplateSizeBar();
-  if(idx === -1) return;
-  project.elements.splice(idx, 1);
-  saveProjects();
-  closeElementView();
-  renderCanvas();
-  showToast('Элемент убран');
-}
-
-/** Вызывается из elementView.saveDimension(): запоминает размер схемы, пока открыта полоска. */
+/** Вызывается из elementView.saveDimension(): введённый размер станет размером этой схемы в следующий раз. */
 export function onElementSizeEdited(e: WinElement): void {
-  if(!activeBar || e.id !== activeBar.elemId) return;
+  if(!sizeTracking || e.id !== sizeTracking.elemId || isBlockElement(e)) return;
   const w = parseMm(e.width), h = parseMm(e.height);
   if(w > 0 && h > 0){
-    rememberSchemeSize(activeBar.schemeId, Math.round(w), Math.round(h));
+    rememberSchemeSize(sizeTracking.schemeId, Math.round(w), Math.round(h));
     tabHtmlCache.clear();
-    renderSizeBar(e);
   }
 }
 
-// ===== «Мои»: сохранить, переименовать, удалить =====
 export function openSaveAsTemplate(): void {
   const backdrop = document.getElementById('elementMenuBackdrop');
   if(backdrop) backdrop.classList.remove('open');
@@ -625,15 +516,6 @@ export function initTemplates(): void {
     ev.preventDefault();
     pressFired = true;
     openMineMenu(id);
-  });
-
-  const bar = $('tplSizeBar');
-  bar.addEventListener('click', ev => {
-    const chip = (ev.target instanceof Element) ? ev.target.closest<HTMLElement>('.tpl-chip') : null;
-    if(!chip || !activeBar) return;
-    const idx = parseInt(chip.dataset.chipIdx || '', 10);
-    const sz = activeBar.chips[idx];
-    if(sz) applyTemplateSize(sz[0], sz[1]);
   });
 
   $input('tplNameInput').addEventListener('keydown', ev => {

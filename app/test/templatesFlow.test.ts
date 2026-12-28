@@ -1,4 +1,4 @@
-// Поток готовых схем: экран выбора, добавление в один клик, полоска размеров, «Мои», XSS, резервная копия, «Назад».
+// Поток готовых схем: экран выбора, добавление в один клик, память размеров, «Мои», XSS, резервная копия, «Назад».
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, installStorage, type MemoryStorage } from './helpers.ts';
@@ -14,7 +14,7 @@ const { ALL_TEMPLATES, POPULAR_TEMPLATES, SLIDING_TEMPLATE_ITEMS } = await impor
 const tpl = await import('../src/features/templates.ts');
 const { undoElement, saveDimension } = await import('../src/features/elementView.ts');
 const { openElementForm, addElementItem, toggleElementMenu } = await import('../src/features/elementForm.ts');
-const { closeElementView, stepElement } = await import('../src/features/elementView.ts');
+const { closeElementView, openElementView } = await import('../src/features/elementView.ts');
 const { handleHardwareBack } = await import('../src/features/navigation.ts');
 const { importProjectsFromFile, buildBackup } = await import('../src/features/backup.ts');
 const { renderCanvas } = await import('../src/features/projects.ts');
@@ -37,7 +37,7 @@ beforeEach(() => {
   resetTemplateStoreCache();
   tpl.resetTemplateCaches();
   S.projects = []; S.nextId = 1; S.nextElemId = 1; S.nextNodeId = 1;
-  S.currentProjectId = null; S.currentElementIndex = 0; S.selectedNid = null;
+  S.currentProjectId = null; S.currentElementIndex = 0; S.selectedNid = null; S.selectionApplied = false;
   S.dimEditing = null; S.editingElementId = null;
   S.prices = clonePriceDefaults();
   S.cutting = loadCuttingSettings();
@@ -48,7 +48,6 @@ beforeEach(() => {
   dom.el('elementScreen').classList.remove('open');
   dom.el('elementViewScreen').classList.remove('open');
   dom.el('projectScreen').classList.remove('open');
-  dom.el('tplSizeBar').classList.remove('open');
   dom.el('tplNameBackdrop').classList.remove('open');
   dom.el('tplMineMenuBackdrop').classList.remove('open');
   dom.el('elementMenuBackdrop').classList.remove('open');
@@ -66,7 +65,6 @@ test('«+» открывает экран схем с вкладкой «Поп�
   assert.equal(dom.el('elementScreen').classList.contains('open'), false);
   assert.equal(dom.el('templateScreen').classList.contains('open'), false);
   assert.equal(dom.el('elementViewScreen').classList.contains('open'), true);
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), true);
   const el = p.elements[0];
   assert.equal(el.qty, 1);
   assert.equal(el.color, 'ral7016');
@@ -97,66 +95,7 @@ test('вкладка «Все схемы» строит 51 карточку с �
   assert.equal(dom.el('templateBody').innerHTML, html1);
 });
 
-test('полоска размеров: смена ширины и высоты одним шагом отмены, память размеров, недопустимый размер отклоняется', () => {
-  const p = makeProject('pvc');
-  tpl.openTemplateScreen();
-  const id = POPULAR_TEMPLATES[1].id;
-  tpl.pickTemplate(id);
-  const el = p.elements[0];
-  const origW = Number(el.width), origH = Number(el.height);
-  assert.equal(el.history.length, 0);
-
-  tpl.applyTemplateSize(1600, 1500);
-  assert.equal(Number(el.width), 1600);
-  assert.equal(Number(el.height), 1500);
-  assert.equal(el.history.length, 1, 'ширина и высота — один шаг отмены');
-  assert.deepEqual(getLastSchemeSize(id, [0, 0]), [1600, 1500]);
-
-  undoElement();
-  assert.equal(Number(el.width), origW);
-  assert.equal(Number(el.height), origH);
-  assert.equal(el.history.length, 0);
-
-  // Недопустимый размер не применяется
-  tpl.applyTemplateSize(10, 10);
-  assert.equal(Number(el.width), origW);
-  assert.equal(Number(el.height), origH);
-  assert.ok(dom.toast().length > 0);
-});
-
-test('полоска размеров: «Убрать» удаляет только что добавленный элемент, «×» и уход со схемы прячут полоску', () => {
-  const p = makeProject('pvc');
-  tpl.openTemplateScreen();
-  tpl.pickTemplate(POPULAR_TEMPLATES[0].id);
-  assert.equal(p.elements.length, 1);
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), true);
-  tpl.removeTemplateElement();
-  assert.equal(p.elements.length, 0);
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), false);
-  assert.equal(dom.el('elementViewScreen').classList.contains('open'), false);
-
-  tpl.openTemplateScreen();
-  tpl.pickTemplate(POPULAR_TEMPLATES[0].id);
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), true);
-  tpl.hideTemplateSizeBar();
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), false);
-  assert.equal(p.elements.length, 1, 'закрытие полоски оставляет элемент');
-
-  // Уход со схемы и переход к другому окну прячут полоску
-  tpl.openTemplateScreen();
-  tpl.pickTemplate(POPULAR_TEMPLATES[0].id);
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), true);
-  stepElement(-1);
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), false);
-
-  tpl.openTemplateScreen();
-  tpl.pickTemplate(POPULAR_TEMPLATES[0].id);
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), true);
-  closeElementView();
-  assert.equal(dom.el('tplSizeBar').classList.contains('open'), false);
-});
-
-test('ввод размера на схеме при открытой полоске запоминается для схемы', () => {
+test('ввод размера на чертеже запоминается для схемы; после ухода с окна — нет', () => {
   const p = makeProject('pvc');
   tpl.openTemplateScreen();
   const id = POPULAR_TEMPLATES[0].id;
@@ -165,6 +104,14 @@ test('ввод размера на схеме при открытой полос
   dom.el('dimInput').value = '820';
   saveDimension();
   assert.deepEqual(getLastSchemeSize(id, [0, 0]), [820, Number(p.elements[0].height)]);
+
+  closeElementView();
+  openElementView(p.elements[0].id);
+  S.dimEditing = 'width';
+  dom.el('dimInput').value = '900';
+  saveDimension();
+  assert.equal(Number(p.elements[0].width), 900);
+  assert.equal(getLastSchemeSize(id, [0, 0])[0], 820);
 });
 
 test('«Мои»: сохранить из элемента, добавить в проект (цвет алюминия откатывается), переименовать, удалить, XSS', async () => {
@@ -308,29 +255,17 @@ test('удалённая схема не ломает renderCanvas и all_c1..al
   assert.equal(ALL_TEMPLATES.length, 51);
 });
 
-test('«Отменить» обновляет размер в полоске; удаление элемента прячет её', () => {
-  const p = makeProject();
-  tpl.pickTemplate('pop_f_po');
-  const bar = dom.el('tplSizeBar');
-  const cur = { textContent: '' };
-  (bar as unknown as { querySelector: (q: string) => unknown }).querySelector = q => q === '.tpl-cur' ? cur : null;
-  tpl.applyTemplateSize(1500, 1400);
-  assert.equal(cur.textContent, '1500 × 1400');
-  undoElement();
-  assert.equal(cur.textContent, '1300 × 1400');
-  p.elements.push({ ...p.elements[0], id: 99 });
-  S.currentElementIndex = 1;
-  tpl.syncTemplateSizeBar();
-  assert.equal(bar.classList.contains('open'), false);
-});
-
 test('под своей заготовкой тот размер, с которым она добавится', () => {
   const p = makeProject();
   tpl.pickTemplate('pop_f_po');
   const res = saveMyTemplate('Кухня', p.elements[0]);
   assert.ok(res.ok);
   tpl.pickTemplate(res.item.id);
-  tpl.applyTemplateSize(1500, 1500);
+  for(const which of ['width', 'height'] as const){
+    S.dimEditing = which;
+    dom.el('dimInput').value = '1500';
+    saveDimension();
+  }
   tpl.openTemplateScreen();
   tpl.setTemplateTab('mine');
   assert.match(dom.el('templateBody').innerHTML, /1500 × 1500/);

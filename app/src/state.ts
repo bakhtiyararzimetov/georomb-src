@@ -12,6 +12,8 @@ export const S = {
   currentProjectId: null as number | null,
   currentElementIndex: 0,
   selectedNid: null as number | null,
+  // инструмент уже поставлен: ячейка остаётся целью следующего инструмента, но синим не выделяется
+  selectionApplied: false,
   selectedBlockPartIdx: 0,
   selectedBlockJointIdx: null as number | null,
   blockSummaryOpen: false,

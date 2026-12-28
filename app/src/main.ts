@@ -51,8 +51,8 @@ const handlers = {
   openGlassUnitPicker: elementForm.openGlassUnitPicker, pickGlassUnit: elementForm.pickGlassUnit,
   // готовые схемы окон
   openTemplateScreen: templates.openTemplateScreen, closeTemplateScreen: templates.closeTemplateScreen,
-  openManualFromTemplates: templates.openManualFromTemplates, closeTemplateSizeBar: templates.closeTemplateSizeBar,
-  removeTemplateElement: templates.removeTemplateElement, openSaveAsTemplate: templates.openSaveAsTemplate,
+  openManualFromTemplates: templates.openManualFromTemplates,
+  openSaveAsTemplate: templates.openSaveAsTemplate,
   closeTemplateNameDialog: templates.closeTemplateNameDialog, saveTemplateNameDialog: templates.saveTemplateNameDialog,
   closeMineMenu: templates.closeMineMenu, mineMenuAction: templates.mineMenuAction, mineMenuBackdropClick: templates.mineMenuBackdropClick,
   // экран элемента

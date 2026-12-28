@@ -19,8 +19,7 @@ const {
   ALL_PRESET_TEMPLATES,
   findPresetTemplate,
   templatesForTab,
-  buildTemplateElement,
-  typicalSizesForTemplate
+  buildTemplateElement
 } = await import('../src/data/templates.ts');
 import type { Layout, OpeningType, Project } from '../src/types.ts';
 
@@ -317,30 +316,13 @@ test('buildTemplateElement применяет цвет, стекло и стек
   assert.notEqual(a.root, b.root);
 });
 
-test('findPresetTemplate, templatesForTab и typicalSizesForTemplate работают корректно', () => {
+test('findPresetTemplate и templatesForTab работают корректно', () => {
   assert.deepEqual(templatesForTab('popular').map(t => t.id), POPULAR_TEMPLATES.map(t => t.id));
   assert.deepEqual(templatesForTab('all').map(t => t.id), ALL_TEMPLATES.map(t => t.id));
   assert.deepEqual(templatesForTab('sliding').map(t => t.id), SLIDING_TEMPLATE_ITEMS.map(t => t.id));
 
   for(const tpl of ALL_PRESET_TEMPLATES){
     assert.equal(findPresetTemplate(tpl.id), tpl);
-    const sizes = typicalSizesForTemplate(tpl);
-    assert.ok(sizes.length > 0, `пустые типовые размеры ${tpl.id}`);
-    const keys = sizes.map(([w, h]) => `${w}x${h}`);
-    assert.equal(new Set(keys).size, sizes.length, `дубли типовых размеров ${tpl.id}`);
-    assert.ok(sizes.every(([w, h]) => Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0), tpl.id);
-    assert.ok(keys.includes(`${tpl.w}x${tpl.h}`), `собственный размер отсутствует у ${tpl.id}`);
   }
   assert.equal(findPresetTemplate('nonexistent_template'), undefined);
-
-  for(const mine of [
-    { tab: 'mine' as const, w: 1250, h: 1450 },
-    { tab: 'mine' as const, w: 900, h: 2100, isDoor: true }
-  ]){
-    const sizes = typicalSizesForTemplate(mine);
-    const keys = sizes.map(([w, h]) => `${w}x${h}`);
-    assert.equal(new Set(keys).size, sizes.length);
-    assert.ok(sizes.every(([w, h]) => w > 0 && h > 0));
-    assert.ok(keys.includes(`${mine.w}x${mine.h}`));
-  }
 });

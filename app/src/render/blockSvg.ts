@@ -11,6 +11,7 @@ export interface BlockSvgOptions {
   selectedPartIdx?: number | null;
   selectedJointIdx?: number | null;
   selectedNid?: number | null;
+  partOutline?: boolean;       // синяя рамка вокруг выбранной части (по умолчанию есть)
   gradId?: string;
   showDims?: boolean;
   lineW?: number;
@@ -499,7 +500,7 @@ export function buildBlockSvg(out: BlockLayout, opts: BlockSvgOptions): { svg: s
     const gAttrs = interactive ? ` data-part-idx="${pl.index}" class="blk-part-g${active ? ' active' : ''}"` : '';
     S.push(`<g transform="translate(${pl.x} ${pl.y})"${gAttrs}>`);
     S.push(buildFrameBodySvg(pl.w, pl.h, pl.layout, partNid, gradId, sw, { proportional, openMm }));
-    if(active){
+    if(active && opts.partOutline !== false){
       // тонкая синяя рамка вокруг выбранной части (без визуального шума)
       S.push(`<rect x="0" y="0" width="${pl.w}" height="${pl.h}" fill="none" stroke="${DIM_ACTIVE}" stroke-width="${Number((scaleRef * 0.0025).toFixed(1))}" stroke-opacity="0.72" pointer-events="none"/>`);
     }

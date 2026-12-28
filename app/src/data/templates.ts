@@ -226,32 +226,3 @@ export function buildTemplateElement(
   tpl.build(e);
   return e;
 }
-
-/** Типовые размеры для полоски быстрого выбора (включая исходный, без повторов). */
-export function typicalSizesForTemplate(
-  tpl: { tab: 'popular' | 'all' | 'sliding' | 'mine'; w: number; h: number; isDoor?: boolean }
-): [number, number][] {
-  const raw: [number, number][] = tpl.isDoor
-    ? [[tpl.w, tpl.h], [800, 2000], [900, 2100], [1000, 2100], [1500, 2100], [1600, 2100]]
-    : tpl.tab === 'sliding'
-      ? [[tpl.w, tpl.h], [1600, 1400], [2000, 1400], [2100, 1400], [2400, 1500], [2800, 1500]]
-      : [
-          [tpl.w, tpl.h],
-          [Math.max(500, tpl.w - 200), tpl.h],
-          [tpl.w + 200, tpl.h],
-          [tpl.w, Math.max(500, tpl.h - 200)],
-          [tpl.w, tpl.h + 200],
-          [1200, 1400],
-          [1400, 1400]
-        ];
-  const seen = new Set<string>();
-  const out: [number, number][] = [];
-  for(const [w, h] of raw){
-    if(!(Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0)) continue;
-    const key = `${w}x${h}`;
-    if(seen.has(key)) continue;
-    seen.add(key);
-    out.push([w, h]);
-  }
-  return out;
-}

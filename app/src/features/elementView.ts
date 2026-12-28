@@ -26,7 +26,7 @@ import { sizeLimitError } from '../model/sizeLimit.ts';
 import { currentElement, getCurrentProject, saveProjects } from '../storage.ts';
 import { renderCanvas } from './projects.ts';
 import { TOOLS } from './tools.ts';
-import { hideTemplateSizeBar, onElementSizeEdited, syncTemplateSizeBar } from './templates.ts';
+import { onElementSizeEdited, stopTemplateSizeTracking } from './templates.ts';
 
 let blockAddMenuOpen = false;
 
@@ -45,7 +45,7 @@ function resetBlockSelection(e: WinElement | null | undefined): void {
 }
 
 export function openElementView(elemId: number): void {
-  hideTemplateSizeBar();
+  stopTemplateSizeTracking();
   const project = getCurrentProject();
   if(!project) return;
   S.currentElementIndex = project.elements.findIndex(e => e.id === elemId);
@@ -56,12 +56,12 @@ export function openElementView(elemId: number): void {
   renderElementView();
 }
 export function closeElementView(): void {
-  hideTemplateSizeBar();
+  stopTemplateSizeTracking();
   $('elementViewScreen').classList.remove('open');
   renderCanvas();
 }
 export function stepElement(dir: number): void {
-  hideTemplateSizeBar();
+  stopTemplateSizeTracking();
   const project = getCurrentProject();
   if(!project) return;
   const total = project.elements.length;
@@ -375,7 +375,8 @@ function renderBlockView(e: WinElement): void {
     mode: 'editor',
     selectedPartIdx: S.selectedBlockPartIdx,
     selectedJointIdx: S.selectedBlockJointIdx,
-    selectedNid: S.selectedNid,
+    selectedNid: shownNid(),
+    partOutline: !(S.selectionApplied && S.selectedNid != null),
     showDims: true,
     gradId: 'glassGradEd'
   });
@@ -395,6 +396,7 @@ export function selectBlockPart(idx: number): void {
   if(!isBlockElement(e) || !e.parts[idx]) return;
   S.selectedBlockPartIdx = idx;
   S.selectedBlockJointIdx = null;
+  S.selectionApplied = false;
   if(S.selectedNid != null){
     const found = findNodeInBlock(e, S.selectedNid);
     if(!found || found.partIdx !== idx) S.selectedNid = null;
@@ -541,7 +543,6 @@ export function renderElementView(): void {
     $('elementViewScreen').classList.remove('is-block');
     if(dock && e.type !== 'casement'){ dock.classList.remove('open', 'is-single-attach'); dock.innerHTML = ''; }
   }
-  syncTemplateSizeBar();       // до измерения схемы: полоска занимает часть высоты
   applyDimSides(e);            // до измерения схемы: от сторон размеров зависит её ширина
   $('elemStep').style.display = project.elements.length > 1 ? '' : 'none';
   $('elemStepLabel').textContent = (S.currentElementIndex + 1) + ' из ' + project.elements.length;
@@ -555,7 +556,7 @@ export function renderElementView(): void {
   const out = layoutForDrawing(e, project);
   out.color = elementColorHex(e, project); out.glass = e.glass;
   const { W, H } = out;
-  shape.innerHTML = buildSvg(W, H, out, S.selectedNid);
+  shape.innerHTML = buildSvg(W, H, out, shownNid());
   // выступ подоконника за раму в px — от него отсчитываются выносные линии
   const body = document.querySelector<HTMLElement>('.elem-view-body')!;
   const setSillGaps = () => {
@@ -671,7 +672,8 @@ function renderToolbar(e: WinElement): void {
     return;
   }
   const activeRoot = isBlockElement(e) ? (e.parts[S.selectedBlockPartIdx]?.root || e.parts[0]?.root) : e.root;
-  const node = S.selectedNid ? (isBlockElement(e) ? findNodeInBlock(e, S.selectedNid)?.node || null : findNode(activeRoot, S.selectedNid)) : null;
+  const nid = shownNid();
+  const node = nid ? (isBlockElement(e) ? findNodeInBlock(e, nid)?.node || null : findNode(activeRoot, nid)) : null;
   bar.innerHTML = TOOLS.map(t => {
     let active = false;
     if(node && node.kind === 'leaf'){
@@ -683,7 +685,12 @@ function renderToolbar(e: WinElement): void {
     return toolBtn(t.tag, t.title, active, t.icon);
   }).join('');
 }
+// Выделенная ячейка, которую видно на схеме: после применения инструмента выделение гаснет
+const shownNid = (): number | null => S.selectionApplied ? null : S.selectedNid;
+
 export function selectNode(nid: number): void {
+  const wasShown = shownNid();
+  S.selectionApplied = false;
   const e = currentElement();
   if(isBlockElement(e)){
     const hit = findNodeInBlock(e, nid);
@@ -691,15 +698,15 @@ export function selectNode(nid: number): void {
       const changedPart = S.selectedBlockPartIdx !== hit.partIdx || S.selectedBlockJointIdx != null;
       S.selectedBlockPartIdx = hit.partIdx;
       S.selectedBlockJointIdx = null;
-      S.selectedNid = (!changedPart && S.selectedNid === nid) ? null : nid;
+      S.selectedNid = (!changedPart && wasShown === nid) ? null : nid;
       renderElementView();
       return;
     }
   }
-  S.selectedNid = (S.selectedNid === nid) ? null : nid;
+  S.selectedNid = (wasShown === nid) ? null : nid;
   renderElementView();
 }
-function applyTool(tag: string): void {
+export function applyTool(tag: string): void {
   const e = currentElement();
   if(!e) return;
   if(isBlockElement(e)){
@@ -741,7 +748,8 @@ function applyToolToBlockNode(e: WinElement, partIdx: number, node: TreeNode, ta
   const tmp = partAsElement(e, part);
   applyToolToNodeRaw(tmp, node, tag);
   part.root = tmp.root!;
-  if(!finishChange(e, tok)) S.selectedNid = selBefore;
+  if(finishChange(e, tok)) S.selectionApplied = true;
+  else S.selectedNid = selBefore;
   renderElementView();
 }
 // снимок ДО изменения; если элемент стал недопустимым — откат и тост
@@ -749,7 +757,8 @@ function applyToolToNode(e: WinElement, node: TreeNode, tag: string): void {
   const tok = beginChange(e);
   const selBefore = S.selectedNid;
   applyToolToNodeRaw(e, node, tag);
-  if(!finishChange(e, tok)) S.selectedNid = selBefore;
+  if(finishChange(e, tok)) S.selectionApplied = true;
+  else S.selectedNid = selBefore;
   renderElementView();
 }
 function applyToolToNodeRaw(e: WinElement, node: TreeNode, tag: string): void {
