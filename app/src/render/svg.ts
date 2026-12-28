@@ -245,7 +245,7 @@ function clipRect(r: Rect, bounds: Rect): Rect {
   return { x: x1, y: y1, w: Math.max(0, x2 - x1), h: Math.max(0, y2 - y1) };
 }
 const selectionSvg = (r: Rect): string =>
-  svgRect(r, `class="leaf-selected" fill="rgba(26,86,219,0.16)" stroke="#1a56db" stroke-width="2.5" vector-effect="non-scaling-stroke" pointer-events="none"`);
+  svgRect(r, `class="leaf-selected" fill="rgba(26,86,219,0.26)" stroke="#1a56db" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"`);
 
 function resolveSvgStyle(W: number, H: number, frameT: number, opts?: SvgRenderOptions): { style: string; sw: number; proportional: boolean; openMm?: number } {
   const maxDim = Math.max(W, H);

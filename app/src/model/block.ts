@@ -4,7 +4,7 @@ import type {
   BlockPartRole, JointType, Profile, Project, TreeNode, WinElement
 } from '../types.ts';
 import { OPENINGS, profileFor, visualProfile } from '../data/profiles.ts';
-import { computeLayout } from './layout.ts';
+import { innerRectsOf, layoutVisual } from './layout.ts';
 import { findNode, newLeaf, renumberTree, splitNode } from './tree.ts';
 import { setElementSize } from './dims.ts';
 import { DEFAULT_H, DEFAULT_W } from '../state.ts';
@@ -162,10 +162,10 @@ export function computeBlockLayout(
 
   parts.forEach((part, idx) => {
     const tmp = partAsElement(e, part);
-    const lay = computeLayout(tmp, prof);
+    const { out: lay, real } = layoutVisual(tmp, prof);
     lay.hasSill = !!(e.sill && part.role === 'window');
     const y = partY(part, H);
-    partLayouts.push({ index: idx, part, x: cursorX, y, w: part.width, h: part.height, layout: lay });
+    partLayouts.push({ index: idx, part, x: cursorX, y, w: part.width, h: part.height, layout: lay, innerRects: innerRectsOf(real) });
     cursorX += part.width;
     if(idx < parts.length - 1){
       const joint = joints[idx] || { type: 'straight' as JointType };

@@ -2,7 +2,7 @@
 import { $ } from '../ui/dom.ts';
 
 // версия приложения — меняйте при каждом выпуске (её же показывает package.json)
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 // контакты: Telegram — ник без @, WhatsApp — номер без «+»
 export const CONTACT = { tg:'Bakhtiyar124', wa:'77479453926' };
 

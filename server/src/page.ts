@@ -3,8 +3,8 @@
 // В приложении то же рисуется на canvas; здесь — SVG, который pdf.ts растеризует через resvg.
 import type { Layout, Project, WinElement } from '../../app/src/types.ts';
 import { colorsForProject, elementColorHex, findColor } from '../../app/src/data/colors.ts';
-import { profileFor } from '../../app/src/data/profiles.ts';
-import { computeLayout, parseMm } from '../../app/src/model/layout.ts';
+import { evenSashProfile, profileFor } from '../../app/src/data/profiles.ts';
+import { layoutVisual, parseMm } from '../../app/src/model/layout.ts';
 import { globalChain, type DimSeg } from '../../app/src/model/dims.ts';
 import { elementGeometry, fmtNum } from '../../app/src/model/pricing.ts';
 import { drawingSvg, leafDesc, pdfGlassLabel } from '../../app/src/render/drawingSvg.ts';
@@ -84,7 +84,7 @@ function dimsY(x: number, top: number, len: number, segs: DimSeg[], total: numbe
 
 /** Раскладка для чертежа — как drawLayout в features/pdf.ts. */
 export function drawLayout(e: WinElement, project: Project): Layout {
-  const out = computeLayout(e, profileFor(project));
+  const { out } = layoutVisual(e, evenSashProfile(profileFor(project)));
   out.color = elementColorHex(e, project); out.glass = e.glass; out.elType = e.type;
   return out;
 }

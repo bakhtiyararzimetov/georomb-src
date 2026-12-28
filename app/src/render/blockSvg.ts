@@ -1,10 +1,8 @@
 // Отрисовка многорамного блока в родном стиле GeoRomb (рамы вплотную,
 // чистые чёрные размерные цепочки с засечками и белым разрывом, внутренние размеры импостов и ступенька под окном).
-import type { BlockJointLayout, BlockLayout, BlockPartLayout, Rect } from '../types.ts';
+import type { BlockJointLayout, BlockLayout, BlockPartLayout } from '../types.ts';
 import { glassDefsSvg } from '../data/glass.ts';
-import { sashBand } from '../data/profiles.ts';
 import { JOINT_META } from '../model/block.ts';
-import { insetRect } from '../model/layout.ts';
 import { encodeNodeRefs, globalChain } from '../model/dims.ts';
 import { CONTOUR_COLOR, CONTOUR_COLOR_BLOCK, CONTOUR_COLOR_SCALED, PROFILE_STROKE, buildFrameBodySvg, proportionalContourStyle } from './svg.ts';
 
@@ -25,19 +23,9 @@ const FONT = '-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif';
 
 let blockSvgSeq = 0;
 
-function innerRectMap(pl: BlockPartLayout): Record<number, Rect> {
-  const map: Record<number, Rect> = {};
-  pl.layout.leaves.forEach(l => {
-    if(l.node.opening && l.node.inner){
-      map[l.node.nid] = insetRect(l.rect, sashBand(pl.layout.profile, l.node.opening));
-    }
-  });
-  return map;
-}
-
 function partChains(pl: BlockPartLayout, axis: 'x' | 'y', includeInner: boolean) {
   const ctx = includeInner ? (() => {
-    const rects = innerRectMap(pl);
+    const rects = pl.innerRects;
     return { innerRect: (nid: number) => rects[nid] || null };
   })() : null;
   return globalChain(pl.part.root, axis, ctx, axis === 'x' ? pl.w : pl.h);
@@ -512,8 +500,8 @@ export function buildBlockSvg(out: BlockLayout, opts: BlockSvgOptions): { svg: s
     S.push(`<g transform="translate(${pl.x} ${pl.y})"${gAttrs}>`);
     S.push(buildFrameBodySvg(pl.w, pl.h, pl.layout, partNid, gradId, sw, { proportional, openMm }));
     if(active){
-      // деликатная тонкая синяя рамка вокруг выбранной части (без визуального шума)
-      S.push(`<rect x="0" y="0" width="${pl.w}" height="${pl.h}" fill="none" stroke="${DIM_ACTIVE}" stroke-width="${Number((scaleRef * 0.005).toFixed(1))}" stroke-opacity="0.72" pointer-events="none"/>`);
+      // тонкая синяя рамка вокруг выбранной части (без визуального шума)
+      S.push(`<rect x="0" y="0" width="${pl.w}" height="${pl.h}" fill="none" stroke="${DIM_ACTIVE}" stroke-width="${Number((scaleRef * 0.0025).toFixed(1))}" stroke-opacity="0.72" pointer-events="none"/>`);
     }
     S.push(`</g>`);
   });

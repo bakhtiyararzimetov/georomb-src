@@ -3,8 +3,8 @@
 import type { Layout, Project, WinElement } from '../types.ts';
 import { $, showToast } from '../ui/dom.ts';
 import { colorsForProject, elementColorHex, findColor, formatColorLabel } from '../data/colors.ts';
-import { profileFor } from '../data/profiles.ts';
-import { computeLayout } from '../model/layout.ts';
+import { evenSashProfile, profileFor } from '../data/profiles.ts';
+import { layoutVisual } from '../model/layout.ts';
 import { JOINT_META, blockLayoutForDrawing, isBlockElement } from '../model/block.ts';
 import { globalChain, type DimSeg } from '../model/dims.ts';
 import { calcProject, fmtMoney, fmtNum, type ProjectCost } from '../model/pricing.ts';
@@ -142,7 +142,7 @@ function pdfPlan(project: Project): PlanPage[] {
   return pages;
 }
 function drawLayout(e: WinElement, project: Project): Layout {
-  const out = computeLayout(e, profileFor(project));
+  const { out } = layoutVisual(e, evenSashProfile(profileFor(project)));
   out.color = elementColorHex(e, project); out.glass = e.glass; out.elType = e.type;
   return out;
 }

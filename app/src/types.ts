@@ -105,6 +105,7 @@ export interface Profile {
   slidFrame: number; slidSash: number; lock: number; panelSlat: number;
   sashGap: number; sashB: number; slidGap: number; weld: number; glassGap: number;
   vis?: number;                // визуальное утолщение профиля (только для чертежа)
+  real?: Profile;              // настоящий профиль, из которого получен чертёжный: по нему — цифры размеров
 }
 
 export interface LayoutLeaf { node: TreeNode; rect: Rect; quad: Quad; cell?: Rect; inner?: SubLayout; }
@@ -127,6 +128,7 @@ export interface BlockPartLayout {
   w: number;
   h: number;
   layout: Layout;
+  innerRects: Record<number, Rect>;   // переплёты внутри створок по настоящему профилю — для цифр размеров
 }
 
 export interface BlockJointLayout {

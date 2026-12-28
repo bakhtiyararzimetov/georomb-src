@@ -6,7 +6,7 @@ import { projectMat } from './colors.ts';
 //   slidFrame / slidSash — раздвижные, lock — Front Locking, panelSlat — ширина планки панели;
 //   sashGap — зазор створки от рамы, sashB — вынос створки наружу, slidGap — заход раздвижной под раму,
 //   weld — припуск на сварку на конец, glassGap — зазор стекла на сторону.
-export const PROFILE_SYSTEMS: Record<Mat, Omit<Profile, 'mat' | 'vis'>> = {
+export const PROFILE_SYSTEMS: Record<Mat, Omit<Profile, 'mat' | 'vis' | 'real'>> = {
   pvc: { frame:45, mullion:44, wSash:35, dSash:65, bead:20, slidFrame:44, slidSash:50, lock:6, panelSlat:100,
          sashGap:12, sashB:20, slidGap:8, weld:3, glassGap:5 },
   alu: { frame:30, mullion:26, wSash:27, dSash:59, bead:22, slidFrame:42, slidSash:45, lock:6, panelSlat:80,
@@ -30,10 +30,16 @@ export function sashProfile(profile: Profile, opening: Opening | null | undefine
   return profile.wSash;
 }
 
+// Только для ЧЕРТЕЖА: створка двери той же толщины, что у окна, — чертёж ровный. Расчёт — по real.
+export function evenSashProfile(profile: Profile): Profile {
+  return Object.assign({}, profile, { dSash:profile.wSash, real:profile });
+}
+
 // Для ЧЕРТЕЖА большого окна профиль утолщается: рама не тоньше MIN_FRAME_SHARE большей стороны,
 // но не больше ~5 % меньшей. Смета, проверки и размеры считаются по настоящему профилю.
 const MIN_FRAME_SHARE = 0.02;
 export function visualProfile(profile: Profile, W: number, H: number): Profile {
+  profile = evenSashProfile(profile);
   if(!(W > 0) || !(H > 0)) return profile;
   const kMax = Math.min(6, 0.05 * Math.min(W, H) / profile.frame);
   const k = Math.max(1, Math.min(kMax, MIN_FRAME_SHARE * Math.max(W, H) / profile.frame));

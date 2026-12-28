@@ -173,5 +173,25 @@ export function computeLayout(e: WinElement, profile?: Profile): Layout {
 export function layoutForDrawing(e: WinElement, project: Project | null | undefined): Layout {
   const W = parseMm(e.width)  || DEFAULT_W;
   const H = parseMm(e.height) || DEFAULT_H;
-  return computeLayout(e, visualProfile(profileFor(project), W, H));
+  return layoutVisual(e, visualProfile(profileFor(project), W, H)).out;
+}
+
+/**
+ * Раскладка чертёжным профилем. computeLayout запоминает размеры ячеек в дереве, поэтому до и после чертежа
+ * считаем настоящим профилем: рисование не сдвигает сохранённые размеры. real — раскладка для цифр.
+ */
+export function layoutVisual(e: WinElement, visual: Profile): { out: Layout; real: Layout } {
+  if(!visual.real){ const out = computeLayout(e, visual); return { out, real:out }; }
+  computeLayout(e, visual.real);
+  const out = computeLayout(e, visual);
+  return { out, real:computeLayout(e, visual.real) };
+}
+
+/** Области переплётов внутри створок: nid створки → прямоугольник. */
+export function innerRectsOf(lay: Layout): Record<number, Rect> {
+  const map: Record<number, Rect> = {};
+  lay.leaves.forEach(l => {
+    if(l.node.opening && l.node.inner) map[l.node.nid] = insetRect(l.rect, sashBand(lay.profile, l.node.opening));
+  });
+  return map;
 }
